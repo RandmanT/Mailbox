@@ -49,7 +49,20 @@ function setupJobs() {
   const steps = getOrCreate_(ss, STEPS_SHEET, STEP_HEADERS);
   if (steps.getLastRow() < 2) {
     steps.getRange(2, 1, DEFAULT_STEPS.length, 2).setValues(DEFAULT_STEPS);
+  } else {
+    // Replace the first step list with the new one, but only if nobody has edited it.
+    const now = steps.getRange(2, 1, steps.getLastRow() - 1, 2).getValues()
+      .filter(function (r) { return String(r[0]).trim(); }).map(function (r) { return String(r[0]).trim() + '|' + String(r[1]).trim(); });
+    const old = OLD_DEFAULT_STEPS.map(function (r) { return r[0] + '|' + r[1]; });
+    if (now.join(',') === old.join(',')) {
+      steps.getRange(2, 1, steps.getLastRow() - 1, 2).clearContent();
+      steps.getRange(2, 1, DEFAULT_STEPS.length, 2).setValues(DEFAULT_STEPS);
+      Logger.log('Steps tab updated to the new list.');
+    } else {
+      Logger.log('Steps tab was edited, so it was left alone.');
+    }
   }
+  getOrCreate_(ss, DECLINED_SHEET, DECLINED_HEADERS);
   // Stage 3: add the Quote items column to a Jobs tab made before it existed.
   const jobs = ss.getSheetByName(JOBS_SHEET);
   if (String(jobs.getRange(1, JOB_HEADERS.length).getValue()) !== JOB_HEADERS[JOB_HEADERS.length - 1]) {
@@ -81,6 +94,8 @@ function doPost(e) {
     if (!checkToken_(req.token)) return json_({ ok: false, error: 'auth' });
     if (req.action === 'getData') return json_({ ok: true, data: getData_() });
     if (req.action === 'saveJob') { saveJob_(req.id, req.changes || {}); return json_({ ok: true }); }
+    if (req.action === 'declineJob') { declineJob_(req.id, String(req.reason || 'Deleted')); return json_({ ok: true }); }
+    if (req.action === 'restoreJob') { restoreJob_(req.id); return json_({ ok: true }); }
     if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
@@ -145,7 +160,10 @@ const JOBS_SHEET = 'Jobs';
 const STEPS_SHEET = 'Steps';
 const TEXTS_SHEET = 'Texts';
 const JOB_HEADERS = ['Job ID', 'Submitted', 'Name', 'Email', 'Address', 'City', 'Mobile',
-  'Texts OK', 'Work requested', 'Status', 'Start date', 'Quote', 'Notes', 'History', 'Updated', 'Quote items'];
+  'Texts OK', 'Work requested', 'Status', 'Start date', 'Quote', 'Notes', 'History', 'Updated', 'Quote items',
+  'Paid', 'How paid', 'Tip', 'Paid on'];
+const DECLINED_SHEET = 'Declined jobs';
+const DECLINED_HEADERS = JOB_HEADERS.concat(['Reason', 'Declined on']);
 const STEP_HEADERS = ['Step', 'Kind'];
 const SERVICES_SHEET = 'Services';
 const PAST_SHEET = 'Past jobs';
@@ -176,6 +194,9 @@ const DEFAULT_TEMPLATES = [
 ];
 // Kind: main = part of the normal flow, side = a pause like rain,
 // closed = the job is finished or won't happen. Edit these in the Steps tab.
+// Kind: main = the normal flow, payment = the payment step, side = a pause
+// like rain, closed = finished (moves to Past), declined = won't happen
+// (moves to the Declined jobs tab). Edit these in the Steps tab.
 const DEFAULT_STEPS = [
   ['New request', 'main'],
   ['First contact', 'main'],
@@ -184,10 +205,17 @@ const DEFAULT_STEPS = [
   ['Scheduled', 'main'],
   ['First coats done', 'main'],
   ['Job complete, invoice sent', 'main'],
+  ['Payment received', 'payment'],
   ['Thank you and review request', 'closed'],
   ['Rain delay', 'side'],
-  ['Out of service area', 'closed']
+  ['Unable to repair', 'declined'],
+  ['Out of service area', 'declined']
 ];
+// The first step list, so setupJobs can tell whether the Steps tab was ever edited.
+const OLD_DEFAULT_STEPS = [['New request', 'main'], ['First contact', 'main'], ['Quote sent', 'main'], ['Quote accepted', 'main'],
+  ['Scheduled', 'main'], ['First coats done', 'main'], ['Job complete, invoice sent', 'main'],
+  ['Thank you and review request', 'closed'], ['Rain delay', 'side'], ['Out of service area', 'closed']];
+const STEP_KINDS = ['main', 'payment', 'side', 'closed', 'declined'];
 
 /** Everything the page needs to draw the list. */
 function getData_() {
@@ -212,12 +240,14 @@ function getData_() {
       quote: r[11] === '' ? '' : String(r[11]),
       notes: String(r[12]), history: String(r[13]),
       quoteItems: String(r[15] || '') ? String(r[15]).split('\n') : [],
+      paid: r[16] === '' ? '' : Number(r[16]), howPaid: String(r[17] || ''), tip: r[18] === '' ? '' : Number(r[18]),
+      paidOn: fmtDate_(r[19], tz, 'yyyy-MM-dd'),
       texts: phone ? (texts[phone] || []) : []
     };
   });
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
   const props = PropertiesService.getScriptProperties();
-  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz),
+  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz), declined: readDeclined_(ss, tz),
     texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes' };
 }
 
@@ -235,7 +265,8 @@ function saveJob_(id, changes) {
     if (row < 0) throw new Error('That job was not found. Reload the page and try again.');
 
     const current = sheet.getRange(row, 1, 1, JOB_HEADERS.length).getValues()[0];
-    const stepNames = readSteps_(ss).map(function (s) { return s.name; });
+    const allSteps = readSteps_(ss);
+    const stepNames = allSteps.map(function (s) { return s.name; });
     const status = stepNames.indexOf(changes.status) >= 0 ? changes.status : current[9];
     var history = String(current[13] || '');
     if (status !== current[9]) {
@@ -252,8 +283,18 @@ function saveJob_(id, changes) {
 
     const items = Array.isArray(changes.quoteItems)
       ? changes.quoteItems.map(String).join('\n').slice(0, 2000) : String(current[15] || '');
-    sheet.getRange(row, 10, 1, 7).setValues([[status, start, quote,
-      String(changes.notes || '').slice(0, 5000), history, new Date(), items]]);
+    var paid = current[16], how = current[17], tip = current[18], paidOn = current[19];
+    if (changes.payment) {
+      const pm = changes.payment;
+      const toNum = function (v) { var t = String(v == null ? '' : v).replace(/[^0-9.]/g, ''); return t === '' ? '' : Number(t); };
+      paid = toNum(pm.paid); tip = toNum(pm.tip); how = String(pm.how || '').slice(0, 40);
+      paidOn = paid === '' ? '' : new Date();
+      if (changes.payment.clear) { paid = ''; tip = ''; how = ''; paidOn = ''; }
+    }
+    sheet.getRange(row, 10, 1, 11).setValues([[status, start, quote,
+      String(changes.notes || '').slice(0, 5000), history, new Date(), items, paid, how, tip, paidOn]]);
+    const kind = (allSteps.filter(function (x) { return x.name === status; })[0] || {}).kind;
+    if (kind === 'declined' && status !== current[9]) moveToDeclined_(ss, row, status);
     return true;
   } finally {
     lock.releaseLock();
@@ -319,6 +360,70 @@ function readPast_(ss, tz) {
   });
 }
 
+/** Moves one Jobs row to the Declined jobs tab. Call only while holding the script lock. */
+function moveToDeclined_(ss, row, reason) {
+  const jobs = ss.getSheetByName(JOBS_SHEET);
+  const declined = getOrCreate_(ss, DECLINED_SHEET, DECLINED_HEADERS);
+  const values = jobs.getRange(row, 1, 1, JOB_HEADERS.length).getValues()[0];
+  declined.appendRow(values.concat([reason, new Date()]));
+  jobs.deleteRow(row);
+}
+
+/** Delete request (spam or a double): the job moves to Declined jobs with a reason. */
+function declineJob_(id, reason) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = openSheet_();
+    const sheet = ss.getSheetByName(JOBS_SHEET);
+    const ids = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+    for (var i = 0; i < ids.length; i++) {
+      if (String(ids[i][0]) === String(id)) { moveToDeclined_(ss, i + 2, reason.slice(0, 80)); return; }
+    }
+    throw new Error('That job was not found. Reload the page and try again.');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Puts a declined job back on the Jobs tab at its first step. */
+function restoreJob_(id) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = openSheet_();
+    const declined = ss.getSheetByName(DECLINED_SHEET);
+    if (!declined || declined.getLastRow() < 2) throw new Error('That job was not found.');
+    const rows = declined.getRange(2, 1, declined.getLastRow() - 1, DECLINED_HEADERS.length).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][0]) === String(id)) {
+        const job = rows[i].slice(0, JOB_HEADERS.length);
+        const tz = ss.getSpreadsheetTimeZone();
+        job[9] = readSteps_(ss)[0].name;
+        job[13] = Utilities.formatDate(new Date(), tz, 'MMM d, yyyy h:mm a') + ': Restored' + (job[13] ? '\n' + job[13] : '');
+        job[14] = new Date();
+        ss.getSheetByName(JOBS_SHEET).appendRow(job);
+        declined.deleteRow(i + 2);
+        return;
+      }
+    }
+    throw new Error('That job was not found.');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readDeclined_(ss, tz) {
+  const sheet = ss.getSheetByName(DECLINED_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, DECLINED_HEADERS.length).getValues()
+    .filter(function (r) { return r[0]; }).map(function (r) {
+      return { id: String(r[0]), submitted: fmtDate_(r[1], tz, 'MMM d, yyyy'), name: String(r[2]), address: String(r[4]),
+        city: String(r[5]), work: String(r[8]), reason: String(r[JOB_HEADERS.length]),
+        on: fmtDate_(r[JOB_HEADERS.length + 1], tz, 'yyyy-MM-dd') };
+    }).reverse();
+}
+
 function readServices_(ss) {
   const sheet = ss.getSheetByName(SERVICES_SHEET);
   const rows = sheet && sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues() : [];
@@ -371,6 +476,11 @@ function syncJobs_(ss) {
       jobs.getRange(2, 1, jobs.getLastRow() - 1, 1).getValues()
         .forEach(function (r) { existing[String(r[0])] = true; });
     }
+    const declinedSheet = ss.getSheetByName(DECLINED_SHEET);
+    if (declinedSheet && declinedSheet.getLastRow() > 1) {
+      declinedSheet.getRange(2, 1, declinedSheet.getLastRow() - 1, 1).getValues()
+        .forEach(function (r) { existing[String(r[0])] = true; });
+    }
     const firstStep = readSteps_(ss)[0].name;
     const rows = [];
     for (var i = 1; i < data.length; i++) {
@@ -381,7 +491,7 @@ function syncJobs_(ss) {
       const pick = function (c) { return c < 0 ? '' : String(r[c]).trim(); };
       rows.push([id, r[0], pick(cols.name), pick(cols.email), pick(cols.address), pick(cols.city),
         pick(cols.mobile), pick(cols.texts) ? 'Yes' : 'No', pick(cols.work), firstStep,
-        '', '', '', '', new Date(), '']);
+        '', '', '', '', new Date(), '', '', '', '', '']);
     }
     if (rows.length) {
       jobs.getRange(jobs.getLastRow() + 1, 1, rows.length, JOB_HEADERS.length).setValues(rows);
@@ -424,7 +534,7 @@ function readSteps_(ss) {
     ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues() : DEFAULT_STEPS;
   const steps = rows.filter(function (r) { return String(r[0]).trim(); }).map(function (r) {
     const kind = String(r[1] || 'main').trim().toLowerCase();
-    return { name: String(r[0]).trim(), kind: ['main', 'side', 'closed'].indexOf(kind) >= 0 ? kind : 'main' };
+    return { name: String(r[0]).trim(), kind: STEP_KINDS.indexOf(kind) >= 0 ? kind : 'main' };
   });
   return steps.length ? steps : DEFAULT_STEPS.map(function (r) { return { name: r[0], kind: r[1] }; });
 }
