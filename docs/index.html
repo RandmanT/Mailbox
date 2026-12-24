@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0F0406">
-<title>College Dude Jobs</title>
+<title>College Dude Mailbox Jobs</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -21,6 +22,7 @@
 
   header { flex:none; background:var(--ink); color:#fff; border-bottom:3px solid var(--amber); padding:10px 14px; padding-top:max(10px, env(safe-area-inset-top)); display:flex; align-items:center; gap:10px; min-height:66px; }
   .hd-title { font-size:20px; line-height:1.05; color:var(--amber); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hd-logo { flex:none; height:44px; width:auto; display:block; }
   .hd-sub { font-size:12px; font-weight:700; color:#fff; }
   .refresh { background:transparent; border:2px solid var(--amber); border-radius:12px; width:44px; height:44px; flex:none; display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--amber); }
   .refresh.spin svg { animation:spin 0.8s linear infinite; }
@@ -122,6 +124,7 @@
 // The web app address of the Apps Script server (ends in /exec).
 var API_URL = 'https://script.google.com/macros/s/AKfycbzzMrvUxzdED-D2h9-CHKo2vaba7Zw5cyDU1AhnqQAwE0-yrghXaGHseKCULjjFWWbemA/exec';
 var TOKEN_KEY = 'cdmr_token';
+var APP_NAME = 'College Dude Mailbox';
 
 var state = { past: [], declined: [], pastView: 'done', payForm: false, payMethod: '', pastYear: '', pastOpen: '', steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '' };
 
@@ -228,6 +231,7 @@ function save(job, changes, msg) {
 function header(title, sub, back) {
   var refresh = back ? '' : '<button class="refresh" id="refreshBtn" aria-label="Refresh jobs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 4v7h-7"></path></svg></button>';
   $('hdr').innerHTML = (back ? '<button class="back" id="backBtn" aria-label="Back to jobs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>' : '') +
+    (back ? '' : '<img class="hd-logo" src="logo-mark.png" alt="">') +
     '<div style="flex:1;min-width:0"><div class="hd-title display">' + esc(title) + '</div><div class="hd-sub">' + esc(sub) + '</div></div>' + refresh;
   if (!back && localStorage.getItem(TOKEN_KEY)) $('refreshBtn').addEventListener('click', function () { refreshNow(true); });
   else if (!back) $('refreshBtn').remove();
@@ -235,7 +239,7 @@ function header(title, sub, back) {
 }
 
 function showPin(msg) {
-  header('College Dude', 'Mailbox Repair · Jobs', false);
+  header(APP_NAME, 'Repair · Jobs', false);
   $('nav').hidden = true;
   $('app').innerHTML = '<form class="card pin" id="pinForm"><div class="display" style="font-size:20px">Enter your PIN</div>' +
     '<label for="pin" class="sr">PIN</label><input id="pin" class="field" type="password" inputmode="numeric" autocomplete="current-password" autofocus>' +
@@ -308,19 +312,32 @@ function bindCards() {
   });
 }
 
-function bindSearch(id, redraw) {
+// Typing redraws only the results under the box. Replacing the box itself
+// makes an iPhone switch its keyboard back to letters after each key.
+function bindSearch(id, results, bindResults) {
   var q = $(id);
   q.addEventListener('input', function () {
-    state.search = q.value; var pos = q.selectionStart; redraw();
-    var nq = $(id); nq.focus(); nq.setSelectionRange(pos, pos);
+    state.search = q.value;
+    $('results').innerHTML = results();
+    bindResults();
   });
 }
 
+function openJobs() {
+  // Every job still in the Jobs tab that isn't finished. A job left there with a
+  // declined status shows under Other, so the count always matches the list.
+  return state.jobs.filter(function (j) { return kindOf(j.status) !== 'closed'; });
+}
 function renderJobs() {
-  var active = state.jobs.filter(function (j) { return kindOf(j.status) !== 'closed'; });
-  header('College Dude', active.length + ' open job' + (active.length === 1 ? '' : 's'), false);
-  var list = active.filter(matches);
-  var html = '<label for="q" class="sr">Search jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or phone" value="' + esc(state.search) + '">';
+  var n = openJobs().length;
+  header(APP_NAME, n + ' open job' + (n === 1 ? '' : 's'), false);
+  $('app').innerHTML = '<label for="q" class="sr">Search jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or phone" value="' + esc(state.search) + '">' +
+    '<div id="results">' + jobsResults() + '</div>';
+  bindSearch('q', jobsResults, bindCards); bindCards();
+}
+function jobsResults() {
+  var list = openJobs().filter(matches);
+  var html = '';
   var any = false;
   state.steps.forEach(function (s) {
     if (s.kind === 'closed' || s.kind === 'declined') return;
@@ -331,12 +348,12 @@ function renderJobs() {
     html += '<div class="group"><h2 class="display">' + esc(s.name) + ' <span class="count">' + js.length + '</span></h2>' +
       (s.kind === 'side' ? '<div class="hint" style="text-align:left">These need a new start date.</div>' : '') + js.map(jobCard).join('') + '</div>';
   });
-  var known = state.steps.map(function (s) { return s.name; });
-  var odd = list.filter(function (j) { return known.indexOf(j.status) < 0; });
-  if (odd.length) { any = true; html += '<div class="group"><h2 class="display">Other <span class="count">' + odd.length + '</span></h2>' + odd.map(jobCard).join('') + '</div>'; }
+  var shown = state.steps.filter(function (s) { return s.kind !== 'closed' && s.kind !== 'declined'; }).map(function (s) { return s.name; });
+  var odd = list.filter(function (j) { return shown.indexOf(j.status) < 0; });
+  if (odd.length) { any = true; html += '<div class="group"><h2 class="display">Other <span class="count">' + odd.length + '</span></h2>' +
+    '<div class="hint" style="text-align:left">These have a step the list doesn\'t show. Open one to pick a step, or decline it.</div>' + odd.map(jobCard).join('') + '</div>'; }
   if (!any) html += '<div class="empty">' + (state.search ? 'No open jobs match that search.' : 'No open jobs right now.') + '</div>';
-  $('app').innerHTML = html;
-  bindSearch('q', renderJobs); bindCards();
+  return html;
 }
 
 function isoFromMs(ms) { if (!ms) return ''; var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -357,18 +374,24 @@ function shortDay(iso) {
 
 function renderDeclined() {
   header('Past jobs', state.declined.length + ' declined', false);
+  $('app').innerHTML = segHtml() + '<label for="q" class="sr">Search declined jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or reason" value="' + esc(state.search) + '">' +
+    '<div id="results">' + declinedResults() + '</div>';
+  bindSeg(); bindSearch('q', declinedResults, bindDeclined); bindDeclined();
+}
+function declinedResults() {
   var q = state.search.toLowerCase();
   var list = state.declined.filter(function (x) { return !q || (x.name + ' ' + x.address + ' ' + x.city + ' ' + x.reason).toLowerCase().indexOf(q) >= 0; });
-  var html = segHtml() + '<label for="q" class="sr">Search declined jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or reason" value="' + esc(state.search) + '">';
-  if (!list.length) html += '<div class="empty">No declined jobs.</div>';
+  var html = '';
+  if (!list.length) html += '<div class="empty">' + (q ? 'No declined jobs match.' : 'No declined jobs.') + '</div>';
   html += '<div class="group">' + list.map(function (x) {
     return '<div class="past" style="cursor:default"><span class="row"><span class="name">' + esc(x.name || 'No name') + '</span>' + chip('Out of service area', x.reason) + '</span>' +
       '<span class="row sub"><span>' + esc(x.address) + (x.city ? ', ' + esc(x.city) : '') + '</span><span>' + esc(shortDay(x.on)) + '</span></span>' +
       (x.work ? '<span class="more">' + esc(x.work) + '</span>' : '') +
       '<button class="pill restore" data-id="' + esc(x.id) + '" style="margin-top:6px">Restore to jobs</button></div>';
   }).join('') + '</div>';
-  $('app').innerHTML = html;
-  bindSeg(); bindSearch('q', renderDeclined);
+  return html;
+}
+function bindDeclined() {
   document.querySelectorAll('.restore').forEach(function (b) {
     b.addEventListener('click', function () {
       if (!window.confirm('Put this request back on the jobs list?')) return;
@@ -402,6 +425,15 @@ function renderPast() {
       '</div><div style="font-size:12px">' + esc(money(Math.round(years[y].paid))) + '</div></button>';
   }).join('') + '</div><div class="hint">Jobs and money paid, tips included. Tap a year to show only that year.</div>';
   html += '<label for="q" class="sr">Search past jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or neighborhood" value="' + esc(state.search) + '">';
+  $('app').innerHTML = html + '<div id="results">' + pastResults() + '</div>';
+  bindSeg(); bindSearch('q', pastResults, bindPast); bindPast();
+  document.querySelectorAll('.year').forEach(function (b) {
+    b.addEventListener('click', function () { var y = b.getAttribute('data-y'); state.pastYear = state.pastYear === y ? '' : y; renderPast(); });
+  });
+}
+function pastResults() {
+  var all = pastItems();
+  var html = '';
   var q = state.search.toLowerCase();
   var list = all.filter(function (x) {
     if (state.pastYear && String(x.date).slice(0, 4) !== state.pastYear) return false;
@@ -416,11 +448,10 @@ function renderPast() {
       (open ? '<span class="more">' + esc(x.address || 'No address') + '\n' + esc(x.service) + (x.amount ? ' · ' + esc(money(x.amount)) : '') +
         (x.tip ? ' · tip ' + esc(money(x.tip)) : '') + (x.notes ? '\n' + esc(x.notes) : '') + '</span>' : '') + '</button>';
   }).join('') + '</div>';
-  $('app').innerHTML = html;
-  bindSeg(); bindSearch('q', renderPast); bindCards();
-  document.querySelectorAll('.year').forEach(function (b) {
-    b.addEventListener('click', function () { var y = b.getAttribute('data-y'); state.pastYear = state.pastYear === y ? '' : y; renderPast(); });
-  });
+  return html;
+}
+function bindPast() {
+  bindCards();
   document.querySelectorAll('.past').forEach(function (b) {
     b.addEventListener('click', function () { var k = b.getAttribute('data-k'); state.pastOpen = state.pastOpen === k ? '' : k; renderPast(); });
   });
