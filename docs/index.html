@@ -1,56 +1,139 @@
 <!DOCTYPE html>
-<html lang="en"><head>
+<html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0F0406">
 <title>College Dude Jobs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-  :root { --gold:#c9a227; --ink:#1d2433; --muted:#667085; --line:#e4e7ec; --bg:#f6f7f9; }
+  :root { --ink:#0F0406; --amber:#FFA317; --cream:#FFF4DE; --muted:#4A4766; --purple:#4B2FD6; --peach:#FFE7BF; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
-  header { background:var(--ink); color:#fff; padding:14px 16px; position:sticky; top:0; z-index:2; }
-  header h1 { margin:0; font-size:18px; }
-  .wrap { max-width:720px; margin:0 auto; padding:12px; }
-  .chips { display:flex; gap:6px; overflow-x:auto; padding:4px 0 10px; }
-  .chip { border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; font-size:13px; white-space:nowrap; cursor:pointer; }
-  .chip.on { background:var(--gold); border-color:var(--gold); color:#fff; font-weight:600; }
-  input, select, textarea { width:100%; font:inherit; padding:10px; border:1px solid var(--line); border-radius:10px; background:#fff; }
-  textarea { min-height:90px; resize:vertical; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin:8px 0; cursor:pointer; }
-  .row { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
-  .name { font-weight:600; }
-  .muted { color:var(--muted); font-size:13px; }
-  .badge { font-size:12px; padding:3px 8px; border-radius:999px; background:#eef2f6; white-space:nowrap; }
-  .badge.side { background:#fff4d6; } .badge.closed { background:#e7f6ec; }
-  .snip { margin-top:6px; font-size:14px; color:#344054; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .back { background:none; border:none; color:#fff; font-size:15px; padding:0; cursor:pointer; }
-  .section { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; margin:10px 0; }
-  .section h2 { font-size:14px; margin:0 0 8px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
-  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
-  .btn { border:none; border-radius:10px; padding:12px 14px; font:inherit; font-weight:600; cursor:pointer; width:100%; margin-top:10px; }
-  .primary { background:var(--gold); color:#fff; } .plain { background:#eef2f6; color:var(--ink); }
-  .text { border-radius:12px; padding:8px 10px; margin:6px 0; max-width:85%; background:#eef2f6; white-space:pre-wrap; }
-  .text.out { margin-left:auto; background:#fdf3d0; }
-  .history { white-space:pre-wrap; font-size:13px; color:#344054; }
-  .empty { text-align:center; color:var(--muted); padding:40px 0; }
-  .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:999px; font-size:14px; display:none; }
-  a { color:#1f5fbf; }
-  .pin { max-width:320px; margin:60px auto; text-align:center; }
-  .pin input { text-align:center; font-size:24px; letter-spacing:6px; }
-  .err { color:#b42318; font-size:14px; min-height:20px; margin-top:8px; }
-  .link { background:none; border:none; color:#fff; font:inherit; cursor:pointer; opacity:.8; }
-</style></head>
+  html, body { margin:0; height:100%; }
+  body { font-family:'DM Sans', system-ui, sans-serif; color:var(--ink); background:var(--cream); }
+  button, input, textarea, select { font-family:inherit; color:var(--ink); }
+  a { color:var(--purple); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible { outline:3px solid var(--purple); outline-offset:2px; }
+  .shell { display:flex; flex-direction:column; height:100%; max-width:560px; margin:0 auto; background:var(--cream); }
+  .display { font-family:'Bricolage Grotesque', 'DM Sans', sans-serif; font-weight:800; }
+
+  header { flex:none; background:var(--ink); color:#fff; border-bottom:3px solid var(--amber); padding:10px 14px; padding-top:max(10px, env(safe-area-inset-top)); display:flex; align-items:center; gap:10px; min-height:66px; }
+  .hd-title { font-size:20px; line-height:1.05; color:var(--amber); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .hd-sub { font-size:12px; font-weight:700; color:#fff; }
+  .back { background:var(--amber); border:2px solid var(--amber); border-radius:12px; width:44px; height:44px; flex:none; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+
+  main { flex:1; overflow-y:auto; padding:14px 14px 22px; display:flex; flex-direction:column; gap:14px; }
+  .card { background:#fff; border:2px solid var(--ink); border-radius:16px; box-shadow:3px 3px 0 var(--ink); padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .group { display:flex; flex-direction:column; gap:8px; }
+  .group h2 { margin:2px 2px 0; font-size:17px; }
+  .count { font-family:'DM Sans', sans-serif; font-size:13px; font-weight:700; background:var(--ink); color:var(--amber); border-radius:999px; padding:1px 8px; margin-left:4px; }
+  .job { text-align:left; width:100%; background:#fff; border:2px solid var(--ink); border-radius:16px; box-shadow:3px 3px 0 var(--ink); padding:12px 14px; display:flex; flex-direction:column; gap:5px; cursor:pointer; min-height:64px; }
+  .row { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .name { font-weight:700; font-size:16px; }
+  .sub { font-size:13px; color:var(--muted); }
+  .chip { color:var(--ink); border:1.5px solid var(--ink); font-size:12px; font-weight:700; padding:3px 9px; border-radius:999px; white-space:nowrap; }
+  .search { border:2px solid var(--ink); border-radius:12px; padding:0 12px; min-height:44px; font-size:16px; background:#fff; width:100%; }
+  .empty { font-size:14px; color:var(--muted); text-align:center; padding:24px 12px; }
+
+  .btn3 { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
+  .act { background:#fff; color:var(--ink); border:2px solid var(--ink); border-radius:12px; min-height:44px; display:flex; align-items:center; justify-content:center; gap:6px; font-weight:700; font-size:14px; text-decoration:none; }
+  .act.hot { background:var(--amber); }
+  .act.off { background:#F1F0F5; color:var(--muted); pointer-events:none; }
+  .said { background:var(--cream); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.45; white-space:pre-wrap; }
+
+  .tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:4px; background:#fff; border:2px solid var(--ink); border-radius:14px; padding:4px; }
+  .tab { min-height:40px; font-size:14px; font-weight:700; border-radius:10px; cursor:pointer; border:0; background:transparent; }
+  .tab[aria-selected="true"] { background:var(--ink); color:var(--amber); }
+
+  .label { font-size:13px; font-weight:700; }
+  .field { border:2px solid var(--ink); border-radius:12px; padding:0 10px; min-height:44px; font-size:16px; background:#fff; width:100%; }
+  textarea.field { padding:10px 12px; min-height:110px; line-height:1.4; resize:vertical; }
+  .steps { background:#fff; border:2px solid var(--ink); border-radius:16px; box-shadow:3px 3px 0 var(--ink); padding:6px; display:flex; flex-direction:column; }
+  .step { display:flex; align-items:center; gap:12px; width:100%; text-align:left; background:transparent; border:0; border-radius:12px; padding:10px; min-height:56px; cursor:pointer; }
+  .step.now { background:var(--peach); }
+  .dot { flex:none; width:30px; height:30px; border-radius:999px; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:14px; border:2px solid var(--ink); background:#fff; }
+  .dot.done { background:var(--amber); }
+  .step-label { font-weight:700; font-size:15px; }
+  .step-act { font-size:13px; font-weight:700; color:var(--purple); white-space:nowrap; }
+  .hint { font-size:12px; color:var(--muted); text-align:center; }
+  .extras { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .pill { border-radius:12px; min-height:44px; font-size:14px; font-weight:700; cursor:pointer; padding:0 10px; border:2px solid var(--ink); background:#fff; }
+  .pill.on { background:var(--ink); color:var(--amber); }
+  .primary { background:var(--amber); color:var(--ink); border:2px solid var(--ink); border-radius:12px; min-height:48px; font-size:16px; font-weight:700; cursor:pointer; width:100%; }
+  .dark { background:var(--ink); color:var(--amber); border:2px solid var(--ink); border-radius:12px; min-height:48px; font-size:16px; font-weight:700; cursor:pointer; width:100%; }
+  button:disabled { opacity:.6; cursor:default; }
+
+  .msgs { display:flex; flex-direction:column; gap:10px; }
+  .msg { display:flex; flex-direction:column; max-width:88%; }
+  .msg.in { align-self:flex-start; align-items:flex-start; }
+  .msg.out { align-self:flex-end; align-items:flex-end; }
+  .bubble { padding:9px 12px; border-radius:16px; font-size:14px; line-height:1.4; white-space:pre-line; border:2px solid var(--ink); background:var(--cream); }
+  .msg.out .bubble { background:var(--ink); color:#fff; }
+  .meta { font-size:11px; color:var(--muted); margin-top:2px; }
+  .history { white-space:pre-wrap; font-size:13px; line-height:1.5; }
+
+  .pin { display:flex; flex-direction:column; gap:12px; text-align:center; margin-top:30px; }
+  .pin input { text-align:center; font-size:26px; letter-spacing:8px; }
+  .err { color:#B42318; font-size:14px; font-weight:700; min-height:20px; }
+
+  nav { flex:none; background:var(--ink); display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:4px; padding:8px 8px max(10px, env(safe-area-inset-bottom)); }
+  nav button { min-height:48px; font-size:15px; font-weight:700; border-radius:12px; cursor:pointer; border:0; background:transparent; color:#fff; }
+  nav button[aria-current="page"] { background:var(--amber); color:var(--ink); }
+  .toast { position:fixed; left:50%; transform:translateX(-50%); top:76px; background:var(--ink); color:var(--amber); border:2px solid var(--amber); border-radius:999px; padding:8px 16px; font-size:14px; font-weight:700; pointer-events:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.25); display:none; z-index:5; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+</style>
+</head>
 <body>
-<header><div id="hdr"><h1>College Dude Jobs</h1></div></header>
-<div class="wrap" id="app"><div class="empty">Loading jobs...</div></div>
-<div class="toast" id="toast"></div>
+<div class="shell">
+  <header id="hdr"></header>
+  <main id="app"><div class="empty">Loading jobs...</div></main>
+  <nav id="nav" aria-label="Main" hidden></nav>
+</div>
+<div class="toast" id="toast" role="status"></div>
 <script>
 // The web app address of the Apps Script server (ends in /exec).
 var API_URL = 'https://script.google.com/macros/s/AKfycbzzMrvUxzdED-D2h9-CHKo2vaba7Zw5cyDU1AhnqQAwE0-yrghXaGHseKCULjjFWWbemA/exec';
-
-var state = { steps: [], jobs: [], filter: 'Active', search: '', openId: null };
 var TOKEN_KEY = 'cdmr_token';
 
+var state = { steps: [], jobs: [], tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false };
+
+// Status colors from the Nov 28 design. Steps you add in the sheet get a color by position.
+var NAMED = { 'new request': '#CFE3FF', 'first contact': '#CFE3FF', 'contacted': '#CFE3FF', 'quote sent': '#FFE58A',
+  'quote accepted': '#FFC9DE', 'to schedule': '#FFC9DE', 'scheduled': '#E3DAFF', 'first coats done': '#BDF0DC',
+  'job complete, invoice sent': '#FFD3B0', 'awaiting payment': '#FFD3B0', 'thank you and review request': '#C9F2C2',
+  'paid': '#C9F2C2', 'rain delay': '#FFE7BF', 'out of service area': '#E4E2EA', 'out of area': '#E4E2EA' };
+var PALETTE = ['#CFE3FF', '#FFE58A', '#FFC9DE', '#E3DAFF', '#BDF0DC', '#FFD3B0', '#C9F2C2'];
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function $(id) { return document.getElementById(id); }
+function stepOf(name) { for (var i = 0; i < state.steps.length; i++) { if (state.steps[i].name === name) return state.steps[i]; } return null; }
+function kindOf(name) { var s = stepOf(name); return s ? s.kind : 'main'; }
+function colorOf(name) {
+  var k = String(name).toLowerCase();
+  if (NAMED[k]) return NAMED[k];
+  if (kindOf(name) === 'closed') return '#E4E2EA';
+  var i = state.steps.map(function (s) { return s.name; }).indexOf(name);
+  return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
+}
+function chip(name, text) { return '<span class="chip" style="background:' + colorOf(name) + '">' + esc(text || name) + '</span>'; }
+function shortDate(iso) {
+  if (!iso) return '';
+  var p = String(iso).split('-'); if (p.length !== 3) return iso;
+  var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function money(v) { return v === '' || v == null ? '' : '$' + Number(v).toFixed(Number(v) % 1 ? 2 : 0); }
+function toast(msg) {
+  var t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(function () { t.style.display = 'none'; }, 2200);
+}
+function telHref(p) { var d = String(p || '').replace(/[^0-9+]/g, ''); return d ? 'tel:' + d : ''; }
+
+// ---------- server ----------
 function api(action, extra) {
   var body = extra || {};
   body.action = action;
@@ -65,15 +148,48 @@ function api(action, extra) {
     });
 }
 
+function load(keepView) {
+  if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
+  api('getData').then(function (res) {
+    state.steps = res.data.steps; state.jobs = res.data.jobs;
+    if (!keepView) { state.openId = null; }
+    render();
+  }).catch(function (e) {
+    if (localStorage.getItem(TOKEN_KEY)) { $('app').innerHTML = '<div class="empty">Could not load jobs. ' + esc(e.message || e) + '</div>'; }
+  });
+}
+
+function save(job, changes, msg) {
+  if (state.busy) return;
+  state.busy = true;
+  document.querySelectorAll('main button').forEach(function (b) { b.disabled = true; });
+  var full = { status: job.status, startDate: job.startDate, quote: job.quote, notes: job.notes };
+  for (var k in changes) full[k] = changes[k];
+  api('saveJob', { id: job.id, changes: full }).then(function () {
+    state.busy = false; toast(msg || 'Saved'); load(true);
+  }).catch(function (e) {
+    state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
+    toast('Not saved: ' + (e.message || e));
+  });
+}
+
+// ---------- sign in ----------
+function header(title, sub, back) {
+  $('hdr').innerHTML = (back ? '<button class="back" id="backBtn" aria-label="Back to jobs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>' : '') +
+    '<div style="flex:1;min-width:0"><div class="hd-title display">' + esc(title) + '</div><div class="hd-sub">' + esc(sub) + '</div></div>';
+  if (back) $('backBtn').addEventListener('click', function () { state.openId = null; render(); });
+}
+
 function showPin(msg) {
-  document.getElementById('hdr').innerHTML = '<h1>College Dude Jobs</h1>';
-  document.getElementById('app').innerHTML = '<form class="pin" id="pinForm"><p>Enter your PIN</p>' +
-    '<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" autofocus>' +
-    '<button class="btn primary" type="submit">Open jobs</button><div class="err" id="pinErr">' + esc(msg) + '</div></form>';
-  document.getElementById('pinForm').addEventListener('submit', function (ev) {
+  header('College Dude', 'Mailbox Repair · Jobs', false);
+  $('nav').hidden = true;
+  $('app').innerHTML = '<form class="card pin" id="pinForm"><div class="display" style="font-size:20px">Enter your PIN</div>' +
+    '<label for="pin" class="sr">PIN</label><input id="pin" class="field" type="password" inputmode="numeric" autocomplete="current-password" autofocus>' +
+    '<button class="primary" type="submit">Open jobs</button><div class="err" id="pinErr">' + esc(msg) + '</div></form>';
+  $('pinForm').addEventListener('submit', function (ev) {
     ev.preventDefault();
-    var pin = document.getElementById('pin').value;
-    document.getElementById('pinErr').textContent = 'Checking...';
+    var pin = $('pin').value;
+    $('pinErr').textContent = 'Checking...';
     fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'login', pin: pin }) })
       .then(function (r) { return r.json(); })
       .then(function (res) {
@@ -88,135 +204,185 @@ function showPin(msg) {
 
 function signOut() {
   api('logout').catch(function () {});
-  localStorage.removeItem(TOKEN_KEY); state.openId = null; showPin('Signed out.');
+  localStorage.removeItem(TOKEN_KEY); state.openId = null; state.tab = 'jobs'; showPin('Signed out.');
 }
 
-function esc(s) {
-  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+// ---------- screens ----------
+function render() {
+  renderNav();
+  if (state.openId) return renderJob();
+  if (state.tab === 'past') return renderPast();
+  return renderJobs();
 }
-function kindOf(name) {
-  for (var i = 0; i < state.steps.length; i++) { if (state.steps[i].name === name) return state.steps[i].kind; }
-  return 'main';
-}
-function toast(msg) {
-  var t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block';
-  setTimeout(function () { t.style.display = 'none'; }, 2200);
-}
-function fail(err) { toast('Something went wrong: ' + (err && err.message ? err.message : err)); }
 
-function load() {
-  if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
-  api('getData').then(function (res) {
-    state.steps = res.data.steps; state.jobs = res.data.jobs; render();
-  }).catch(function (e) {
-    if (localStorage.getItem(TOKEN_KEY)) {
-      document.getElementById('app').innerHTML = '<div class="empty">Could not load jobs. ' + esc(e.message || e) + '</div>';
-    }
+function renderNav() {
+  var nav = $('nav'); nav.hidden = false;
+  var items = [['jobs', 'Jobs'], ['past', 'Past'], ['out', 'Sign out']];
+  nav.innerHTML = items.map(function (n) {
+    return '<button data-n="' + n[0] + '"' + (state.tab === n[0] && !state.openId ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
+  }).join('');
+  nav.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var n = b.getAttribute('data-n');
+      if (n === 'out') return signOut();
+      state.tab = n; state.openId = null; state.search = ''; render(); $('app').scrollTop = 0;
+    });
   });
 }
 
-function matches(job) {
-  var k = kindOf(job.status);
-  if (state.filter === 'Active' && k === 'closed') return false;
-  if (state.filter !== 'Active' && state.filter !== 'All' && job.status !== state.filter) return false;
-  if (state.search) {
-    var hay = (job.name + ' ' + job.address + ' ' + job.city + ' ' + job.mobile + ' ' + job.work).toLowerCase();
-    if (hay.indexOf(state.search.toLowerCase()) < 0) return false;
-  }
-  return true;
+function dateLine(j) {
+  if (j.startDate && kindOf(j.status) !== 'closed') return 'Starts ' + shortDate(j.startDate);
+  return j.status;
 }
 
-function render() { if (state.openId) renderJob(); else renderList(); }
+function jobCard(j) {
+  return '<button class="job" data-id="' + esc(j.id) + '"><span class="row"><span class="name">' + esc(j.name || 'No name') + '</span>' +
+    chip(j.status, dateLine(j)) + '</span><span class="row sub"><span>' + esc(j.address || j.city || ('Requested ' + j.submitted)) + '</span>' +
+    '<span style="font-weight:700;color:var(--ink)">' + esc(money(j.quote)) + '</span></span></button>';
+}
 
-function renderList() {
-  document.getElementById('hdr').innerHTML = '<div class="row"><h1>College Dude Jobs</h1><button class="link" id="out">Sign out</button></div>';
-  document.getElementById('out').addEventListener('click', signOut);
-  var counts = {};
-  state.jobs.forEach(function (j) { counts[j.status] = (counts[j.status] || 0) + 1; });
-  var active = state.jobs.filter(function (j) { return kindOf(j.status) !== 'closed'; }).length;
-  var chips = [['Active', active]].concat(state.steps.map(function (s) { return [s.name, counts[s.name] || 0]; }))
-    .concat([['All', state.jobs.length]]);
-  var html = '<input id="q" placeholder="Search name, address, phone" value="' + esc(state.search) + '">';
-  html += '<div class="chips">' + chips.map(function (c) {
-    return '<span class="chip' + (state.filter === c[0] ? ' on' : '') + '" data-f="' + esc(c[0]) + '">' + esc(c[0]) + ' (' + c[1] + ')</span>';
-  }).join('') + '</div>';
-  var list = state.jobs.filter(matches);
-  if (!list.length) html += '<div class="empty">No jobs here.</div>';
-  list.forEach(function (j) {
-    html += '<div class="card" data-id="' + esc(j.id) + '"><div class="row"><span class="name">' + esc(j.name || 'No name') +
-      '</span><span class="badge ' + kindOf(j.status) + '">' + esc(j.status) + '</span></div>' +
-      '<div class="muted">' + esc(j.city) + (j.city ? ' · ' : '') + esc(j.submitted) +
-      (j.startDate ? ' · starts ' + esc(j.startDate) : '') + '</div>' +
-      '<div class="snip">' + esc(j.work) + '</div></div>';
+function matches(j) {
+  if (!state.search) return true;
+  var hay = (j.name + ' ' + j.address + ' ' + j.city + ' ' + j.mobile + ' ' + j.work).toLowerCase();
+  return hay.indexOf(state.search.toLowerCase()) >= 0;
+}
+
+function bindCards() {
+  document.querySelectorAll('.job').forEach(function (el) {
+    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); state.jobTab = 'steps'; render(); $('app').scrollTop = 0; });
   });
-  var app = document.getElementById('app'); app.innerHTML = html;
-  var q = document.getElementById('q');
+}
+
+function bindSearch(id, redraw) {
+  var q = $(id);
   q.addEventListener('input', function () {
-    state.search = q.value; var pos = q.selectionStart; renderList();
-    var nq = document.getElementById('q'); nq.focus(); nq.setSelectionRange(pos, pos);
-  });
-  app.querySelectorAll('.chip').forEach(function (el) {
-    el.addEventListener('click', function () { state.filter = el.getAttribute('data-f'); renderList(); });
-  });
-  app.querySelectorAll('.card').forEach(function (el) {
-    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); renderJob(); window.scrollTo(0, 0); });
+    state.search = q.value; var pos = q.selectionStart; redraw();
+    var nq = $(id); nq.focus(); nq.setSelectionRange(pos, pos);
   });
 }
 
-function nextMainStep(current) {
-  var mains = state.steps.filter(function (s) { return s.kind !== 'side'; }).map(function (s) { return s.name; });
-  var i = mains.indexOf(current);
-  if (i < 0) return mains[0];
-  return i + 1 < mains.length ? mains[i + 1] : null;
+function renderJobs() {
+  var active = state.jobs.filter(function (j) { return kindOf(j.status) !== 'closed'; });
+  header('College Dude', active.length + ' open job' + (active.length === 1 ? '' : 's'), false);
+  var list = active.filter(matches);
+  var html = '<label for="q" class="sr">Search jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or phone" value="' + esc(state.search) + '">';
+  var any = false;
+  state.steps.forEach(function (s) {
+    if (s.kind === 'closed') return;
+    var js = list.filter(function (j) { return j.status === s.name; });
+    if (!js.length) return;
+    any = true;
+    js.sort(function (a, b) { return (a.startDate || 'z') < (b.startDate || 'z') ? -1 : (a.startDate || 'z') > (b.startDate || 'z') ? 1 : 0; });
+    html += '<div class="group"><h2 class="display">' + esc(s.name) + ' <span class="count">' + js.length + '</span></h2>' + js.map(jobCard).join('') + '</div>';
+  });
+  var known = state.steps.map(function (s) { return s.name; });
+  var odd = list.filter(function (j) { return known.indexOf(j.status) < 0; });
+  if (odd.length) { any = true; html += '<div class="group"><h2 class="display">Other <span class="count">' + odd.length + '</span></h2>' + odd.map(jobCard).join('') + '</div>'; }
+  if (!any) html += '<div class="empty">' + (state.search ? 'No open jobs match that search.' : 'No open jobs right now.') + '</div>';
+  $('app').innerHTML = html;
+  bindSearch('q', renderJobs); bindCards();
+}
+
+function renderPast() {
+  var past = state.jobs.filter(function (j) { return kindOf(j.status) === 'closed'; });
+  header('Past jobs', past.length + ' finished or closed', false);
+  var list = past.filter(matches);
+  var html = '<label for="q" class="sr">Search past jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or phone" value="' + esc(state.search) + '">';
+  html += list.length ? '<div class="group">' + list.map(jobCard).join('') + '</div>' : '<div class="empty">No past jobs yet.</div>';
+  $('app').innerHTML = html;
+  bindSearch('q', renderPast); bindCards();
 }
 
 function renderJob() {
   var j = state.jobs.filter(function (x) { return x.id === state.openId; })[0];
-  if (!j) { state.openId = null; renderList(); return; }
-  document.getElementById('hdr').innerHTML = '<button class="back" id="back">&#8592; All jobs</button>';
-  document.getElementById('back').addEventListener('click', function () { state.openId = null; renderList(); });
-  var next = nextMainStep(j.status);
-  var mapLink = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(j.address + ' ' + j.city);
-  var html = '<div class="section"><div class="row"><span class="name" style="font-size:18px">' + esc(j.name || 'No name') +
-    '</span><span class="badge ' + kindOf(j.status) + '">' + esc(j.status) + '</span></div>' +
-    '<div class="muted">Requested ' + esc(j.submitted) + '</div>' +
-    '<label>Address</label><div>' + esc(j.address) + (j.city ? ', ' + esc(j.city) : '') +
-    (j.address ? ' <a href="' + esc(mapLink) + '" target="_blank">Map</a>' : '') + '</div>' +
-    '<label>Mobile</label><div>' + esc(j.mobile || 'None given') + ' <span class="muted">(texts OK: ' + esc(j.textsOk) + ')</span></div>' +
-    '<label>Email</label><div>' + (j.email ? '<a href="mailto:' + esc(j.email) + '">' + esc(j.email) + '</a>' : 'None given') + '</div>' +
-    '<label>Work requested</label><div style="white-space:pre-wrap">' + esc(j.work) + '</div></div>';
+  if (!j) { state.openId = null; return render(); }
+  header(j.name || 'No name', j.city || ('Requested ' + j.submitted), true);
+  var mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(j.address + ' ' + j.city);
+  var tel = telHref(j.mobile);
+  var html = '<div class="card"><div class="row">' + chip(j.status) + '<span class="sub">Requested ' + esc(j.submitted) + '</span></div>' +
+    '<div style="font-size:15px;font-weight:700">' + esc(j.address) + (j.city ? ', ' + esc(j.city) : '') + '</div>' +
+    '<div class="btn3">' +
+      '<a class="act hot' + (j.address ? '' : ' off') + '" href="' + esc(mapUrl) + '" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"></path><circle cx="12" cy="9" r="2.5"></circle></svg>Maps</a>' +
+      '<a class="act' + (tel ? '' : ' off') + '" href="' + esc(tel || '#') + '">Call</a>' +
+      '<a class="act' + (j.email ? '' : ' off') + '" href="' + esc(j.email ? 'mailto:' + j.email : '#') + '">Email</a>' +
+    '</div>' +
+    '<div class="sub">Mobile: ' + esc(j.mobile || 'none given') + ' · Texts OK: ' + esc(j.textsOk) + '</div>' +
+    (j.work ? '<div class="said"><strong>They said:</strong> “' + esc(j.work) + '”</div>' : '') +
+  '</div>';
 
-  html += '<div class="section"><h2>Progress</h2>' +
-    (next ? '<button class="btn primary" id="advance">Move to: ' + esc(next) + '</button>' : '') +
-    '<label>Step</label><select id="status">' + state.steps.map(function (s) {
-      return '<option' + (s.name === j.status ? ' selected' : '') + '>' + esc(s.name) + '</option>';
-    }).join('') + '</select>' +
-    '<label>Start date</label><input id="start" type="date" value="' + esc(j.startDate) + '">' +
-    '<label>Quote ($)</label><input id="quote" inputmode="decimal" value="' + esc(j.quote) + '">' +
-    '<label>Notes</label><textarea id="notes">' + esc(j.notes) + '</textarea>' +
-    '<button class="btn plain" id="save">Save changes</button></div>';
+  var tabs = [['steps', 'Steps'], ['texts', 'Texts'], ['notes', 'Notes']];
+  html += '<div class="tabs" role="tablist" aria-label="Job sections">' + tabs.map(function (t) {
+    return '<button class="tab" role="tab" data-t="' + t[0] + '" aria-selected="' + (state.jobTab === t[0]) + '">' + t[1] + (t[0] === 'texts' && j.texts.length ? ' (' + j.texts.length + ')' : '') + '</button>';
+  }).join('') + '</div>';
 
-  html += '<div class="section"><h2>Texts</h2>' + (j.texts.length ? j.texts.map(function (t) {
-    return '<div class="text ' + t.dir + '">' + esc(t.body) + (t.photos ? '\n[' + t.photos + ' photo(s), see Texts tab]' : '') +
-      '<div class="muted">' + esc(t.at) + '</div></div>';
-  }).join('') : '<div class="muted">No texts from this number yet.</div>') + '</div>';
+  if (state.jobTab === 'steps') html += stepsTab(j);
+  else if (state.jobTab === 'texts') html += textsTab(j);
+  else html += notesTab(j);
 
-  if (j.history) html += '<div class="section"><h2>History</h2><div class="history">' + esc(j.history) + '</div></div>';
-  document.getElementById('app').innerHTML = html;
-
-  document.getElementById('save').addEventListener('click', function () { save(j, document.getElementById('status').value); });
-  var adv = document.getElementById('advance');
-  if (adv) adv.addEventListener('click', function () { save(j, next); });
+  $('app').innerHTML = html;
+  document.querySelectorAll('.tab').forEach(function (b) {
+    b.addEventListener('click', function () { state.jobTab = b.getAttribute('data-t'); renderJob(); });
+  });
+  bindJob(j);
 }
 
-function save(j, status) {
-  var changes = { status: status, startDate: document.getElementById('start').value,
-    quote: document.getElementById('quote').value, notes: document.getElementById('notes').value };
-  document.querySelectorAll('.btn').forEach(function (b) { b.disabled = true; });
-  api('saveJob', { id: j.id, changes: changes }).then(function () { toast('Saved'); load(); })
-    .catch(function (e) { document.querySelectorAll('.btn').forEach(function (b) { b.disabled = false; }); fail(e); });
+function stepsTab(j) {
+  var main = state.steps.filter(function (s) { return s.kind !== 'side'; });
+  var extra = state.steps.filter(function (s) { return s.kind === 'side'; });
+  var cur = main.map(function (s) { return s.name; }).indexOf(j.status);
+  var html = '<div class="card" style="gap:8px"><label for="sd" class="label">START DATE</label>' +
+    '<div style="display:flex;gap:8px"><input id="sd" class="field" type="date" value="' + esc(j.startDate) + '" style="flex:1;min-width:0">' +
+    '<button id="saveDate" class="pill">Save date</button></div></div>';
+  html += '<div class="steps">' + main.map(function (s, i) {
+    var done = cur >= 0 && i < cur, now = s.name === j.status;
+    return '<button class="step' + (now ? ' now' : '') + '" data-s="' + esc(s.name) + '"><span class="dot' + (done || now ? ' done' : '') + '">' + (done ? '✓' : (i + 1)) + '</span>' +
+      '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span class="step-label">' + esc(s.name) + '</span>' +
+      (now ? '<span class="sub" style="font-size:12px">Where this job is now</span>' : '') + '</span>' +
+      '<span class="step-act">' + (now ? 'Current' : 'Move here') + '</span></button>';
+  }).join('') + '</div>';
+  html += '<div class="hint">Tap any step, in any order. Skipping is fine.</div>';
+  if (extra.length) {
+    html += '<div class="extras">' + extra.map(function (s) {
+      var on = s.name === j.status;
+      return '<button class="pill step-x' + (on ? ' on' : '') + '" data-s="' + esc(s.name) + '">' + esc(s.name) + (on ? ' ✓' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+  return html;
+}
+
+function textsTab(j) {
+  var html = '<div class="card">';
+  if (!j.texts.length) html += '<div class="empty" style="padding:12px">No texts from this number yet.</div>';
+  else html += '<div class="msgs">' + j.texts.map(function (t) {
+    return '<div class="msg ' + (t.dir === 'out' ? 'out' : 'in') + '"><div class="bubble">' + esc(t.body) +
+      (t.photos ? '\n[' + t.photos + ' photo' + (t.photos > 1 ? 's' : '') + ', see the Texts tab in the sheet]' : '') + '</div><div class="meta">' + esc(t.at) + '</div></div>';
+  }).join('') + '</div>';
+  html += '<div class="hint">Sending texts from here comes once Twilio approves the campaign.</div></div>';
+  return html;
+}
+
+function notesTab(j) {
+  return '<div class="card"><label for="qt" class="label">QUOTE ($)</label><input id="qt" class="field" inputmode="decimal" value="' + esc(j.quote) + '">' +
+    '<label for="nt" class="label">NOTES</label><textarea id="nt" class="field">' + esc(j.notes) + '</textarea>' +
+    '<button id="saveNotes" class="dark">Save notes</button></div>' +
+    (j.history ? '<div class="card"><div class="label">HISTORY</div><div class="history">' + esc(j.history) + '</div></div>' : '');
+}
+
+function bindJob(j) {
+  document.querySelectorAll('.step, .step-x').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var s = b.getAttribute('data-s');
+      if (s === j.status) return;
+      save(j, { status: s }, 'Moved to ' + s);
+    });
+  });
+  var sd = $('saveDate');
+  if (sd) sd.addEventListener('click', function () { save(j, { startDate: $('sd').value }, $('sd').value ? 'Start date saved' : 'Start date cleared'); });
+  var sn = $('saveNotes');
+  if (sn) sn.addEventListener('click', function () { save(j, { quote: $('qt').value, notes: $('nt').value }, 'Notes saved'); });
 }
 
 load();
 </script>
-</body></html>
+</body>
+</html>
