@@ -95,6 +95,12 @@
   .send-row { display:flex; gap:8px; }
   .send-row input { flex:1; min-width:0; }
   .ghost { background:transparent; border:2px solid transparent; border-radius:12px; min-height:44px; font-size:14px; font-weight:700; cursor:pointer; }
+  .years { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px; }
+  .year { border:2px solid var(--ink); border-radius:12px; padding:8px 6px; background:#fff; text-align:center; cursor:pointer; }
+  .year[aria-pressed="true"] { background:var(--amber); }
+  .year .n { font-size:20px; }
+  .past { background:#fff; border:2px solid var(--ink); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:3px; text-align:left; width:100%; cursor:pointer; }
+  .past .more { font-size:13px; line-height:1.45; border-top:2px dashed var(--ink); margin-top:6px; padding-top:6px; white-space:pre-wrap; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 </style>
 </head>
@@ -110,7 +116,7 @@
 var API_URL = 'https://script.google.com/macros/s/AKfycbzzMrvUxzdED-D2h9-CHKo2vaba7Zw5cyDU1AhnqQAwE0-yrghXaGHseKCULjjFWWbemA/exec';
 var TOKEN_KEY = 'cdmr_token';
 
-var state = { steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '' };
+var state = { past: [], pastYear: '', pastOpen: '', steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '' };
 
 // Status colors from the Nov 28 design. Steps you add in the sheet get a color by position.
 var NAMED = { 'new request': '#CFE3FF', 'first contact': '#CFE3FF', 'contacted': '#CFE3FF', 'quote sent': '#FFE58A',
@@ -170,7 +176,7 @@ function refreshNow(manual) {
   api('getData').then(function (res) {
     var before = state.jobs.length;
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting;
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.past = res.data.past || [];
     lastLoad = Date.now();
     // Redraw only the lists, so nothing you're typing on a job gets wiped.
     var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -186,7 +192,7 @@ function load(keepView) {
   if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
   api('getData').then(function (res) {
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting;
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.past = res.data.past || [];
     lastLoad = Date.now();
     if (!keepView) { state.openId = null; state.compose = null; state.picks = null; }
     render();
@@ -322,14 +328,55 @@ function renderJobs() {
   bindSearch('q', renderJobs); bindCards();
 }
 
+function isoFromMs(ms) { if (!ms) return ''; var d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function pastItems() {
+  var crm = state.jobs.filter(function (j) { return kindOf(j.status) === 'closed'; }).map(function (j) {
+    return { crm: true, id: j.id, date: j.startDate || isoFromMs(j.submittedSort), name: j.name, address: j.address, hood: j.city,
+      paid: j.quote === '' ? 0 : Number(j.quote), how: '', status: j.status, counts: j.quote !== '' && Number(j.quote) > 0 };
+  });
+  var old = state.past.map(function (p, i) { var x = {}; for (var k in p) x[k] = p[k]; x.key = 'p' + i; x.counts = true; return x; });
+  return crm.concat(old).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+}
+function shortDay(iso) {
+  var p = String(iso || '').split('-'); if (p.length !== 3) return iso || '';
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 function renderPast() {
-  var past = state.jobs.filter(function (j) { return kindOf(j.status) === 'closed'; });
-  header('Past jobs', past.length + ' finished or closed', false);
-  var list = past.filter(matches);
-  var html = '<label for="q" class="sr">Search past jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or phone" value="' + esc(state.search) + '">';
-  html += list.length ? '<div class="group">' + list.map(jobCard).join('') + '</div>' : '<div class="empty">No past jobs yet.</div>';
+  var all = pastItems();
+  header('Past jobs', all.length + ' finished or closed', false);
+  var years = {};
+  all.forEach(function (x) { if (!x.counts) return; var y = String(x.date).slice(0, 4); if (!/^\d{4}$/.test(y)) return;
+    years[y] = years[y] || { n: 0, paid: 0 }; years[y].n++; years[y].paid += x.paid || 0; });
+  var ys = Object.keys(years).sort();
+  var html = '';
+  if (ys.length) html += '<div class="years">' + ys.map(function (y) {
+    return '<button class="year" data-y="' + y + '" aria-pressed="' + (state.pastYear === y) + '"><div class="label">' + y + '</div><div class="n display">' + years[y].n +
+      '</div><div style="font-size:12px">' + esc(money(Math.round(years[y].paid))) + '</div></button>';
+  }).join('') + '</div><div class="hint">Jobs and money paid, tips included. Tap a year to show only that year.</div>';
+  html += '<label for="q" class="sr">Search past jobs</label><input id="q" class="search" type="search" placeholder="Search name, street or neighborhood" value="' + esc(state.search) + '">';
+  var q = state.search.toLowerCase();
+  var list = all.filter(function (x) {
+    if (state.pastYear && String(x.date).slice(0, 4) !== state.pastYear) return false;
+    return !q || (x.name + ' ' + x.address + ' ' + x.hood + ' ' + (x.service || '')).toLowerCase().indexOf(q) >= 0;
+  });
+  if (!list.length) html += '<div class="empty">No past jobs match.</div>';
+  html += '<div class="group">' + list.map(function (x) {
+    if (x.crm) return jobCard(state.jobs.filter(function (j) { return j.id === x.id; })[0]);
+    var open = state.pastOpen === x.key;
+    return '<button class="past" data-k="' + x.key + '"><span class="row"><span class="name">' + esc(x.name || 'No name') + '</span><span style="font-weight:700">' + esc(money(x.paid)) + '</span></span>' +
+      '<span class="row sub"><span>' + esc(shortDay(x.date)) + (x.hood ? ' · ' + esc(x.hood) : '') + '</span><span>' + esc(x.how) + '</span></span>' +
+      (open ? '<span class="more">' + esc(x.address || 'No address') + '\n' + esc(x.service) + (x.amount ? ' · ' + esc(money(x.amount)) : '') +
+        (x.tip ? ' · tip ' + esc(money(x.tip)) : '') + (x.notes ? '\n' + esc(x.notes) : '') + '</span>' : '') + '</button>';
+  }).join('') + '</div>';
   $('app').innerHTML = html;
   bindSearch('q', renderPast); bindCards();
+  document.querySelectorAll('.year').forEach(function (b) {
+    b.addEventListener('click', function () { var y = b.getAttribute('data-y'); state.pastYear = state.pastYear === y ? '' : y; renderPast(); });
+  });
+  document.querySelectorAll('.past').forEach(function (b) {
+    b.addEventListener('click', function () { var k = b.getAttribute('data-k'); state.pastOpen = state.pastOpen === k ? '' : k; renderPast(); });
+  });
 }
 
 function renderJob() {

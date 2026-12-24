@@ -148,6 +148,7 @@ const JOB_HEADERS = ['Job ID', 'Submitted', 'Name', 'Email', 'Address', 'City', 
   'Texts OK', 'Work requested', 'Status', 'Start date', 'Quote', 'Notes', 'History', 'Updated', 'Quote items'];
 const STEP_HEADERS = ['Step', 'Kind'];
 const SERVICES_SHEET = 'Services';
+const PAST_SHEET = 'Past jobs';
 const TEMPLATES_SHEET = 'Templates';
 const SERVICE_HEADERS = ['Service', 'Price', 'Quote wording'];
 const TEMPLATE_HEADERS = ['Name', 'Kind', 'Goes with step', 'Text'];
@@ -216,7 +217,7 @@ function getData_() {
   });
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
   const props = PropertiesService.getScriptProperties();
-  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss),
+  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz),
     texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes' };
 }
 
@@ -296,6 +297,26 @@ function sendText_(id, body, changes) {
   texts.appendRow([new Date(), 'Outgoing', from, '+1' + to, body, '', out.sid || '']);
   if (changes) saveJob_(id, changes);
   return { ok: true };
+}
+
+/** Jobs from before the CRM, imported from the Excel file into the Past jobs tab. */
+function readPast_(ss, tz) {
+  const sheet = ss.getSheetByName(PAST_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getRange(1, 1, sheet.getLastRow(), Math.max(sheet.getLastColumn(), 10)).getValues();
+  const head = values[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  const col = function (re) { for (var i = 0; i < head.length; i++) { if (re.test(head[i])) return i; } return -1; };
+  const c = { date: col(/^date/), name: col(/customer|name/), address: col(/address/), hood: col(/neighbo/),
+    service: col(/service/), amount: col(/^amount/), paid: col(/^paid/), how: col(/how paid/), tip: col(/tip/), notes: col(/note/) };
+  const get = function (r, k) { return c[k] < 0 ? '' : r[c[k]]; };
+  const num = function (v) { var n = Number(String(v).replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : n; };
+  return values.slice(1).filter(function (r) { return String(get(r, 'date')).trim() || String(get(r, 'name')).trim(); }).map(function (r) {
+    const d = get(r, 'date');
+    return { date: d instanceof Date ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : String(d).trim().slice(0, 10),
+      name: String(get(r, 'name')), address: String(get(r, 'address')), hood: String(get(r, 'hood')),
+      service: String(get(r, 'service')), amount: num(get(r, 'amount')), paid: num(get(r, 'paid')),
+      how: String(get(r, 'how')), tip: num(get(r, 'tip')), notes: String(get(r, 'notes')) };
+  });
 }
 
 function readServices_(ss) {
