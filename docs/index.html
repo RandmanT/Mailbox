@@ -43,7 +43,7 @@
   .act.off { background:#F1F0F5; color:var(--muted); pointer-events:none; }
   .said { background:var(--cream); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.45; white-space:pre-wrap; }
 
-  .tabs { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:4px; background:#fff; border:2px solid var(--ink); border-radius:14px; padding:4px; }
+  .tabs { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px; background:#fff; border:2px solid var(--ink); border-radius:14px; padding:4px; }
   .tab { min-height:40px; font-size:14px; font-weight:700; border-radius:10px; cursor:pointer; border:0; background:transparent; }
   .tab[aria-selected="true"] { background:var(--ink); color:var(--amber); }
 
@@ -82,6 +82,16 @@
   nav button { min-height:48px; font-size:15px; font-weight:700; border-radius:12px; cursor:pointer; border:0; background:transparent; color:#fff; }
   nav button[aria-current="page"] { background:var(--amber); color:var(--ink); }
   .toast { position:fixed; left:50%; transform:translateX(-50%); top:76px; background:var(--ink); color:var(--amber); border:2px solid var(--amber); border-radius:999px; padding:8px 16px; font-size:14px; font-weight:700; pointer-events:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.25); display:none; z-index:5; }
+  .compose { background:var(--peach); }
+  .svc { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .svc button { text-align:left; border:2px solid var(--ink); border-radius:12px; min-height:56px; padding:8px 10px; background:#fff; cursor:pointer; display:flex; flex-direction:column; gap:2px; }
+  .svc button[aria-pressed="true"] { background:var(--amber); }
+  .lines { border-top:2px dashed var(--ink); padding-top:10px; display:flex; flex-direction:column; gap:4px; font-size:14px; }
+  .total { font-size:22px; padding-top:4px; }
+  .warn { background:#FFE58A; border:2px dashed var(--ink); border-radius:12px; padding:8px 12px; font-size:14px; }
+  .send-row { display:flex; gap:8px; }
+  .send-row input { flex:1; min-width:0; }
+  .ghost { background:transparent; border:2px solid transparent; border-radius:12px; min-height:44px; font-size:14px; font-weight:700; cursor:pointer; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
 </style>
 </head>
@@ -97,7 +107,7 @@
 var API_URL = 'https://script.google.com/macros/s/AKfycbzzMrvUxzdED-D2h9-CHKo2vaba7Zw5cyDU1AhnqQAwE0-yrghXaGHseKCULjjFWWbemA/exec';
 var TOKEN_KEY = 'cdmr_token';
 
-var state = { steps: [], jobs: [], tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false };
+var state = { steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '' };
 
 // Status colors from the Nov 28 design. Steps you add in the sheet get a color by position.
 var NAMED = { 'new request': '#CFE3FF', 'first contact': '#CFE3FF', 'contacted': '#CFE3FF', 'quote sent': '#FFE58A',
@@ -152,7 +162,8 @@ function load(keepView) {
   if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
   api('getData').then(function (res) {
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    if (!keepView) { state.openId = null; }
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting;
+    if (!keepView) { state.openId = null; state.compose = null; state.picks = null; }
     render();
   }).catch(function (e) {
     if (localStorage.getItem(TOKEN_KEY)) { $('app').innerHTML = '<div class="empty">Could not load jobs. ' + esc(e.message || e) + '</div>'; }
@@ -163,10 +174,10 @@ function save(job, changes, msg) {
   if (state.busy) return;
   state.busy = true;
   document.querySelectorAll('main button').forEach(function (b) { b.disabled = true; });
-  var full = { status: job.status, startDate: job.startDate, quote: job.quote, notes: job.notes };
+  var full = { status: job.status, startDate: job.startDate, quote: job.quote, notes: job.notes, quoteItems: job.quoteItems || [] };
   for (var k in changes) full[k] = changes[k];
   api('saveJob', { id: job.id, changes: full }).then(function () {
-    state.busy = false; toast(msg || 'Saved'); load(true);
+    state.busy = false; state.compose = null; toast(msg || 'Saved'); load(true);
   }).catch(function (e) {
     state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
     toast('Not saved: ' + (e.message || e));
@@ -177,7 +188,7 @@ function save(job, changes, msg) {
 function header(title, sub, back) {
   $('hdr').innerHTML = (back ? '<button class="back" id="backBtn" aria-label="Back to jobs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>' : '') +
     '<div style="flex:1;min-width:0"><div class="hd-title display">' + esc(title) + '</div><div class="hd-sub">' + esc(sub) + '</div></div>';
-  if (back) $('backBtn').addEventListener('click', function () { state.openId = null; render(); });
+  if (back) $('backBtn').addEventListener('click', function () { state.openId = null; state.compose = null; state.picks = null; render(); });
 }
 
 function showPin(msg) {
@@ -249,7 +260,7 @@ function matches(j) {
 
 function bindCards() {
   document.querySelectorAll('.job').forEach(function (el) {
-    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); state.jobTab = 'steps'; render(); $('app').scrollTop = 0; });
+    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); state.jobTab = 'steps'; state.compose = null; state.picks = null; state.draft = ''; render(); $('app').scrollTop = 0; });
   });
 }
 
@@ -310,12 +321,13 @@ function renderJob() {
     (j.work ? '<div class="said"><strong>They said:</strong> “' + esc(j.work) + '”</div>' : '') +
   '</div>';
 
-  var tabs = [['steps', 'Steps'], ['texts', 'Texts'], ['notes', 'Notes']];
+  var tabs = [['steps', 'Steps'], ['quote', 'Quote'], ['texts', 'Texts'], ['notes', 'Notes']];
   html += '<div class="tabs" role="tablist" aria-label="Job sections">' + tabs.map(function (t) {
     return '<button class="tab" role="tab" data-t="' + t[0] + '" aria-selected="' + (state.jobTab === t[0]) + '">' + t[1] + (t[0] === 'texts' && j.texts.length ? ' (' + j.texts.length + ')' : '') + '</button>';
   }).join('') + '</div>';
 
   if (state.jobTab === 'steps') html += stepsTab(j);
+  else if (state.jobTab === 'quote') html += quoteTab(j);
   else if (state.jobTab === 'texts') html += textsTab(j);
   else html += notesTab(j);
 
@@ -326,39 +338,116 @@ function renderJob() {
   bindJob(j);
 }
 
+function canText(j) { return j.textsOk === 'Yes' && String(j.mobile || '').replace(/\D/g, '').length >= 10; }
+function tplForStep(name) { return state.templates.filter(function (t) { return t.step === name; })[0] || null; }
+function picksOf(j) { return state.picks || (j.quoteItems || []).slice(); }
+function quoteTotal(names) {
+  return state.services.reduce(function (sum, s) { return sum + (names.indexOf(s.name) >= 0 ? s.price : 0); }, 0);
+}
+function workText(names) {
+  var p = state.services.filter(function (s) { return names.indexOf(s.name) >= 0 && s.phrase; }).map(function (s) { return s.phrase; });
+  if (p.length < 2) return p.join('');
+  return p.slice(0, -1).join(', ') + (p.length > 2 ? ',' : '') + ' and ' + p[p.length - 1];
+}
+function longDate(iso) {
+  var p = String(iso || '').split('-'); if (p.length !== 3) return 'the scheduled day';
+  return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+}
+function fill(text, j, names) {
+  names = names || j.quoteItems || [];
+  var total = j.quote !== '' && j.quote != null ? money(j.quote) : money(quoteTotal(names));
+  var vals = { first: String(j.name || '').trim().split(/\s+/)[0] || 'there', name: j.name || '', address: j.address || 'your address',
+    city: j.city || '', total: total || '[total]', work: workText(names) || '[work]', when: longDate(j.startDate) };
+  return String(text).replace(/\{(first|name|address|city|total|work|when)\}/g, function (m, k) { return vals[k]; });
+}
+function segments(t) {
+  var plain = /^[\x0A\x0D\x20-\x7E]*$/.test(t);
+  var one = plain ? 160 : 70, many = plain ? 153 : 67;
+  var n = t.length <= one ? 1 : Math.ceil(t.length / many);
+  return t.length + ' characters · ' + n + ' text' + (n === 1 ? '' : 's');
+}
+
+function composeCard(j) {
+  var c = state.compose;
+  var ok = canText(j);
+  var moveLabel = c.step && c.step !== j.status ? ' + move to ' + c.step : '';
+  var html = '<div class="card compose"><div class="display" style="font-size:17px">' + esc(c.title) + '</div>';
+  if (!ok) html += '<div class="warn">This customer didn\'t tick the box for texts' + (j.mobile ? '' : ' or gave no mobile number') + ', so no text can go out.</div>';
+  html += '<label for="ct" class="sr">Text message</label><textarea id="ct" class="field" rows="7">' + esc(c.text) + '</textarea>' +
+    '<div class="sub" id="seg">' + esc(segments(c.text)) + '</div>';
+  if (ok) {
+    html += state.texting
+      ? '<button id="cSend" class="primary">Send text' + esc(moveLabel) + '</button>'
+      : '<button id="cCopy" class="primary">Copy text' + esc(moveLabel) + '</button><div class="hint">Texting from the business number turns on once Twilio approves the campaign.</div>';
+  }
+  html += '<div class="send-row">' + (c.step && c.step !== j.status ? '<button id="cMove" class="pill" style="flex:1">Just move to ' + esc(c.step) + '</button>' : '') +
+    '<button id="cCancel" class="ghost" style="flex:1">Cancel</button></div></div>';
+  return html;
+}
+
 function stepsTab(j) {
   var main = state.steps.filter(function (s) { return s.kind !== 'side'; });
-  var extra = state.steps.filter(function (s) { return s.kind === 'side'; });
+  var side = state.steps.filter(function (s) { return s.kind === 'side'; });
+  var stepNames = state.steps.map(function (s) { return s.name; });
+  var looseTpls = state.templates.filter(function (t) { return t.kind === 'Extra' && stepNames.indexOf(t.step) < 0; });
   var cur = main.map(function (s) { return s.name; }).indexOf(j.status);
   var html = '<div class="card" style="gap:8px"><label for="sd" class="label">START DATE</label>' +
     '<div style="display:flex;gap:8px"><input id="sd" class="field" type="date" value="' + esc(j.startDate) + '" style="flex:1;min-width:0">' +
     '<button id="saveDate" class="pill">Save date</button></div></div>';
   html += '<div class="steps">' + main.map(function (s, i) {
-    var done = cur >= 0 && i < cur, now = s.name === j.status;
-    return '<button class="step' + (now ? ' now' : '') + '" data-s="' + esc(s.name) + '"><span class="dot' + (done || now ? ' done' : '') + '">' + (done ? '✓' : (i + 1)) + '</span>' +
+    var done = cur >= 0 && i < cur, now = s.name === j.status, tpl = tplForStep(s.name);
+    var sel = state.compose && state.compose.step === s.name;
+    return '<button class="step' + (now || sel ? ' now' : '') + '" data-s="' + esc(s.name) + '"><span class="dot' + (done || now ? ' done' : '') + '">' + (done ? '✓' : (i + 1)) + '</span>' +
       '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span class="step-label">' + esc(s.name) + '</span>' +
       (now ? '<span class="sub" style="font-size:12px">Where this job is now</span>' : '') + '</span>' +
-      '<span class="step-act">' + (now ? 'Current' : 'Move here') + '</span></button>';
+      '<span class="step-act">' + (tpl ? (now ? 'Text' : 'Text + move') : (now ? 'Current' : 'Move here')) + '</span></button>';
   }).join('') + '</div>';
   html += '<div class="hint">Tap any step, in any order. Skipping is fine.</div>';
-  if (extra.length) {
-    html += '<div class="extras">' + extra.map(function (s) {
-      var on = s.name === j.status;
-      return '<button class="pill step-x' + (on ? ' on' : '') + '" data-s="' + esc(s.name) + '">' + esc(s.name) + (on ? ' ✓' : '') + '</button>';
+  var extras = side.map(function (s) { return { label: s.name, step: s.name, on: s.name === j.status }; })
+    .concat(looseTpls.map(function (t) { return { label: t.name, tpl: t.name, on: false }; }));
+  if (extras.length) {
+    html += '<div class="extras">' + extras.map(function (x) {
+      return '<button class="pill step-x' + (x.on ? ' on' : '') + '"' + (x.step ? ' data-s="' + esc(x.step) + '"' : ' data-t="' + esc(x.tpl) + '"') + '>' + esc(x.label) + (x.on ? ' ✓' : '') + '</button>';
     }).join('') + '</div>';
   }
+  if (state.compose) html += composeCard(j);
+  return html;
+}
+
+function quoteTab(j) {
+  var picks = picksOf(j);
+  var total = quoteTotal(picks);
+  var html = '<div class="card"><p class="sub" style="margin:0">Tap to add or remove. Services and prices come from the Services tab in the sheet.</p>';
+  if (!state.services.length) html += '<div class="warn">No services yet. Add them in the sheet\'s Services tab.</div>';
+  html += '<div class="svc">' + state.services.map(function (s) {
+    var on = picks.indexOf(s.name) >= 0;
+    return '<button class="svc-b" data-n="' + esc(s.name) + '" aria-pressed="' + on + '"><span style="font-weight:700">' + esc(s.name) + '</span><span style="font-size:12px">' + (on ? '✓ Added · ' : '+ ') + esc(money(s.price)) + '</span></button>';
+  }).join('') + '</div>';
+  html += '<div class="lines">' + state.services.filter(function (s) { return picks.indexOf(s.name) >= 0; }).map(function (s) {
+    return '<div class="row"><span>' + esc(s.name) + '</span><span>' + esc(money(s.price)) + '</span></div>';
+  }).join('') + '<div class="row display total"><span>Total</span><span>' + esc(money(total)) + '</span></div></div>';
+  if (picks.length) html += '<div class="said"><strong>Quote will say:</strong> “…The cost will be ' + esc(money(total)) + ', which includes ' + esc(workText(picks) || 'the work') + '.”</div>';
+  html += '<button id="qSave" class="pill"' + (picks.length ? '' : ' disabled') + '>Save quote</button>' +
+    '<button id="qText" class="primary"' + (picks.length ? '' : ' disabled') + '>Write the quote text</button></div>';
   return html;
 }
 
 function textsTab(j) {
   var html = '<div class="card">';
-  if (!j.texts.length) html += '<div class="empty" style="padding:12px">No texts from this number yet.</div>';
+  if (!j.texts.length) html += '<div class="empty" style="padding:12px">No texts with this number yet.</div>';
   else html += '<div class="msgs">' + j.texts.map(function (t) {
     return '<div class="msg ' + (t.dir === 'out' ? 'out' : 'in') + '"><div class="bubble">' + esc(t.body) +
       (t.photos ? '\n[' + t.photos + ' photo' + (t.photos > 1 ? 's' : '') + ', see the Texts tab in the sheet]' : '') + '</div><div class="meta">' + esc(t.at) + '</div></div>';
   }).join('') + '</div>';
-  html += '<div class="hint">Sending texts from here comes once Twilio approves the campaign.</div></div>';
-  return html;
+  if (state.texting && canText(j)) {
+    html += '<div class="send-row"><label for="dr" class="sr">Message</label><input id="dr" class="field" placeholder="Type a quick text" value="' + esc(state.draft) + '">' +
+      '<button id="drSend" class="dark" style="width:auto;padding:0 16px">Send</button></div>';
+  } else if (!canText(j)) {
+    html += '<div class="hint">This customer didn\'t tick the box for texts, so texts can\'t go out from here.</div>';
+  } else {
+    html += '<div class="hint">Sending texts from here turns on once Twilio approves the campaign.</div>';
+  }
+  return html + '</div>';
 }
 
 function notesTab(j) {
@@ -368,10 +457,43 @@ function notesTab(j) {
     (j.history ? '<div class="card"><div class="label">HISTORY</div><div class="history">' + esc(j.history) + '</div></div>' : '');
 }
 
+function openCompose(j, step, tplName) {
+  var t = tplName ? state.templates.filter(function (x) { return x.name === tplName; })[0] : tplForStep(step);
+  if (!t) return false;
+  state.compose = { step: step || '', title: t.name, text: fill(t.text, j) };
+  state.jobTab = 'steps';
+  renderJob();
+  var card = document.querySelector('.compose'); if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return true;
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+  var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
+  return Promise.resolve();
+}
+
+function sendText(j, body, changes, msg) {
+  if (state.busy) return;
+  state.busy = true;
+  document.querySelectorAll('main button').forEach(function (b) { b.disabled = true; });
+  var full = null;
+  if (changes) { full = { status: j.status, startDate: j.startDate, quote: j.quote, notes: j.notes, quoteItems: j.quoteItems || [] }; for (var k in changes) full[k] = changes[k]; }
+  api('sendText', { id: j.id, body: body, changes: full }).then(function () {
+    state.busy = false; state.compose = null; state.draft = ''; toast(msg || 'Text sent'); load(true);
+  }).catch(function (e) {
+    state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
+    toast('Not sent: ' + (e.message || e));
+  });
+}
+
 function bindJob(j) {
   document.querySelectorAll('.step, .step-x').forEach(function (b) {
     b.addEventListener('click', function () {
-      var s = b.getAttribute('data-s');
+      var s = b.getAttribute('data-s'), t = b.getAttribute('data-t');
+      if (t) { openCompose(j, '', t); return; }
+      if (openCompose(j, s)) return;
       if (s === j.status) return;
       save(j, { status: s }, 'Moved to ' + s);
     });
@@ -380,6 +502,47 @@ function bindJob(j) {
   if (sd) sd.addEventListener('click', function () { save(j, { startDate: $('sd').value }, $('sd').value ? 'Start date saved' : 'Start date cleared'); });
   var sn = $('saveNotes');
   if (sn) sn.addEventListener('click', function () { save(j, { quote: $('qt').value, notes: $('nt').value }, 'Notes saved'); });
+
+  // compose card
+  var ct = $('ct');
+  if (ct) ct.addEventListener('input', function () { state.compose.text = ct.value; $('seg').textContent = segments(ct.value); });
+  var c = state.compose;
+  var move = c && c.step && c.step !== j.status ? { status: c.step } : null;
+  if ($('cCancel')) $('cCancel').addEventListener('click', function () { state.compose = null; renderJob(); });
+  if ($('cMove')) $('cMove').addEventListener('click', function () { save(j, { status: c.step }, 'Moved to ' + c.step); });
+  if ($('cSend')) $('cSend').addEventListener('click', function () { sendText(j, c.text, move, move ? 'Sent and moved to ' + c.step : 'Text sent'); });
+  if ($('cCopy')) $('cCopy').addEventListener('click', function () {
+    copyText(c.text).then(function () {
+      if (move) save(j, move, 'Copied and moved to ' + c.step); else { state.compose = null; toast('Text copied'); renderJob(); }
+    }).catch(function () { toast('Could not copy. Press and hold the text to copy it.'); });
+  });
+
+  // quote tab
+  document.querySelectorAll('.svc-b').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var n = b.getAttribute('data-n'), p = picksOf(j), i = p.indexOf(n);
+      if (i >= 0) p.splice(i, 1); else p.push(n);
+      state.picks = p; renderJob();
+    });
+  });
+  function quoteChanges() { var p = picksOf(j); return { quoteItems: p, quote: String(quoteTotal(p)) }; }
+  if ($('qSave')) $('qSave').addEventListener('click', function () { state.picks = null; save(j, quoteChanges(), 'Quote saved'); });
+  if ($('qText')) $('qText').addEventListener('click', function () {
+    var ch = quoteChanges();
+    var jj = {}; for (var k in j) jj[k] = j[k]; jj.quoteItems = ch.quoteItems; jj.quote = ch.quote;
+    var t = tplForStep('Quote sent') || state.templates.filter(function (x) { return /quote/i.test(x.name); })[0];
+    if (!t) { toast('No quote text in the Templates tab yet.'); return; }
+    // Save the quote quietly, then open the text.
+    api('saveJob', { id: j.id, changes: { status: j.status, startDate: j.startDate, quote: ch.quote, notes: j.notes, quoteItems: ch.quoteItems } })
+      .then(function () { j.quote = ch.quote; j.quoteItems = ch.quoteItems; state.picks = null;
+        state.compose = { step: t.step, title: t.name, text: fill(t.text, jj) }; state.jobTab = 'steps'; renderJob(); })
+      .catch(function (e) { toast('Quote not saved: ' + (e.message || e)); });
+  });
+
+  // texts tab quick send
+  var dr = $('dr');
+  if (dr) dr.addEventListener('input', function () { state.draft = dr.value; });
+  if ($('drSend')) $('drSend').addEventListener('click', function () { var x = (state.draft || '').trim(); if (x) sendText(j, x, null, 'Text sent'); });
 }
 
 load();

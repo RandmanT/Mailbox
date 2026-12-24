@@ -12,7 +12,7 @@
 
 // ===== Settings =====
 // The sheet ID (the code between /d/ and /edit in the sheet's address).
-const SHEET_ID = '1T7BvEjc8i4MnhP4IEd6MkgpPLYQ1VD010g2riwWR9gI';
+const SHEET_ID = 'PASTE_SHEET_ID_HERE';
 // The PIN you and Charlie will type to open the page. Use at least 6 digits.
 // After you change it, run setPin once. Changing it signs out every phone.
 const NEW_PIN = '';
@@ -21,6 +21,13 @@ const NEW_PIN = '';
 const SESSION_DAYS = 30;       // how long a phone stays signed in
 const MAX_TRIES = 5;           // wrong PINs allowed...
 const LOCK_MINUTES = 15;       // ...before sign-in pauses for this long
+
+// Texting (stage 3) is switched on and set up in Project Settings > Script
+// Properties, not here, so the Twilio Auth Token never sits in the code:
+//   TEXTING_ON    yes   (leave it out until Twilio approves the campaign)
+//   TWILIO_SID    your Account SID (starts with AC)
+//   TWILIO_TOKEN  your Auth Token
+//   TWILIO_NUMBER your Twilio number, like +14075551234
 
 /** Run once from the editor after filling in NEW_PIN. */
 function setPin() {
@@ -43,6 +50,19 @@ function setupJobs() {
   if (steps.getLastRow() < 2) {
     steps.getRange(2, 1, DEFAULT_STEPS.length, 2).setValues(DEFAULT_STEPS);
   }
+  // Stage 3: add the Quote items column to a Jobs tab made before it existed.
+  const jobs = ss.getSheetByName(JOBS_SHEET);
+  if (String(jobs.getRange(1, JOB_HEADERS.length).getValue()) !== JOB_HEADERS[JOB_HEADERS.length - 1]) {
+    jobs.getRange(1, 1, 1, JOB_HEADERS.length).setValues([JOB_HEADERS]);
+  }
+  const services = getOrCreate_(ss, SERVICES_SHEET, SERVICE_HEADERS);
+  if (services.getLastRow() < 2) {
+    services.getRange(2, 1, DEFAULT_SERVICES.length, 3).setValues(DEFAULT_SERVICES);
+  }
+  const templates = getOrCreate_(ss, TEMPLATES_SHEET, TEMPLATE_HEADERS);
+  if (templates.getLastRow() < 2) {
+    templates.getRange(2, 1, DEFAULT_TEMPLATES.length, 4).setValues(DEFAULT_TEMPLATES);
+  }
   const added = syncJobs_(ss);
   Logger.log('Setup done. Requests copied into Jobs: ' + added + '.');
 }
@@ -61,6 +81,7 @@ function doPost(e) {
     if (!checkToken_(req.token)) return json_({ ok: false, error: 'auth' });
     if (req.action === 'getData') return json_({ ok: true, data: getData_() });
     if (req.action === 'saveJob') { saveJob_(req.id, req.changes || {}); return json_({ ok: true }); }
+    if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
   } catch (err) {
@@ -124,8 +145,34 @@ const JOBS_SHEET = 'Jobs';
 const STEPS_SHEET = 'Steps';
 const TEXTS_SHEET = 'Texts';
 const JOB_HEADERS = ['Job ID', 'Submitted', 'Name', 'Email', 'Address', 'City', 'Mobile',
-  'Texts OK', 'Work requested', 'Status', 'Start date', 'Quote', 'Notes', 'History', 'Updated'];
+  'Texts OK', 'Work requested', 'Status', 'Start date', 'Quote', 'Notes', 'History', 'Updated', 'Quote items'];
 const STEP_HEADERS = ['Step', 'Kind'];
+const SERVICES_SHEET = 'Services';
+const TEMPLATES_SHEET = 'Templates';
+const SERVICE_HEADERS = ['Service', 'Price', 'Quote wording'];
+const TEMPLATE_HEADERS = ['Name', 'Kind', 'Goes with step', 'Text'];
+// Sample prices from the Nov 28 design. Change them in the Services tab.
+const DEFAULT_SERVICES = [
+  ['Full refurb', 90, 'a full refurbish of your mailbox'],
+  ['Straighten post', 25, 'straightening the post'],
+  ['Repaint box', 30, 'repainting the box'],
+  ['House numbers', 15, 'new house numbers'],
+  ['Replace flag', 10, 'a new flag'],
+  ['Fix door or latch', 15, 'fixing the door or latch'],
+  ['New post install', 60, 'installing a new post']
+];
+// Fill-ins: {first} {name} {address} {city} {total} {work} {when}
+// Kind: Step texts show on the step list; Extra texts show as buttons below it.
+const DEFAULT_TEMPLATES = [
+  ['First contact', 'Step', 'First contact', 'Hi {first}, this is College Dude Mailbox Repair. Thanks for reaching out about your mailbox at {address}. We\'ll take a look and text you a quote soon. Reply STOP to opt out.'],
+  ['Quote', 'Step', 'Quote sent', 'Hi {first}, this is College Dude Mailbox Repair. Your quote for the mailbox repair at {address} is {total}, which includes {work}. Reply to this text to book or with any questions. Reply STOP to opt out.'],
+  ['Scheduled', 'Step', 'Scheduled', 'Hi {first}, we\'re set to start on your mailbox on {when}. You don\'t need to be home. We\'ll text you when it\'s done.'],
+  ['First coats done', 'Step', 'First coats done', 'Hi {first}, the first coats are on your mailbox. We\'ll be back soon to finish it.'],
+  ['Job complete', 'Step', 'Job complete, invoice sent', 'Hi {first}, your mailbox is finished! The total is {total}. We take cash, check, Zelle or Venmo, and we only ask for payment once you\'re happy with the work.'],
+  ['Thank you', 'Step', 'Thank you and review request', 'Thanks so much, {first}! If you\'re happy with your mailbox, a quick review would really help a college student\'s business.'],
+  ['Rain delay', 'Extra', 'Rain delay', 'Hi {first}, rain is in the forecast, so we\'re moving your mailbox work. We\'ll text you the new date soon.'],
+  ['Out of area', 'Extra', 'Out of service area', 'Hi {first}, thanks for reaching out to College Dude Mailbox Repair. {address} is outside the area we serve right now, so we can\'t help this time. Sorry about that.']
+];
 // Kind: main = part of the normal flow, side = a pause like rain,
 // closed = the job is finished or won't happen. Edit these in the Steps tab.
 const DEFAULT_STEPS = [
@@ -163,11 +210,14 @@ function getData_() {
       startDate: fmtDate_(r[10], tz, 'yyyy-MM-dd'),
       quote: r[11] === '' ? '' : String(r[11]),
       notes: String(r[12]), history: String(r[13]),
+      quoteItems: String(r[15] || '') ? String(r[15]).split('\n') : [],
       texts: phone ? (texts[phone] || []) : []
     };
   });
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
-  return { steps: steps, jobs: jobs };
+  const props = PropertiesService.getScriptProperties();
+  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss),
+    texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes' };
 }
 
 /** Saves one job's changes. */
@@ -199,14 +249,72 @@ function saveJob_(id, changes) {
     var quote = String(changes.quote || '').replace(/[^0-9.]/g, '');
     quote = quote === '' ? '' : Number(quote);
 
-    sheet.getRange(row, 10, 1, 6).setValues([[status, start, quote,
-      String(changes.notes || '').slice(0, 5000), history, new Date()]]);
+    const items = Array.isArray(changes.quoteItems)
+      ? changes.quoteItems.map(String).join('\n').slice(0, 2000) : String(current[15] || '');
+    sheet.getRange(row, 10, 1, 7).setValues([[status, start, quote,
+      String(changes.notes || '').slice(0, 5000), history, new Date(), items]]);
     return true;
   } finally {
     lock.releaseLock();
   }
 }
 
+
+/** Sends one text from the Twilio number, logs it, and can save job changes with it. */
+function sendText_(id, body, changes) {
+  const props = PropertiesService.getScriptProperties();
+  if (String(props.getProperty('TEXTING_ON') || '').toLowerCase() !== 'yes') {
+    return { ok: false, error: 'texting_off', message: 'Texting is switched off until Twilio approves the campaign.' };
+  }
+  body = body.trim();
+  if (!body) return { ok: false, error: 'empty', message: 'The text is empty.' };
+  if (body.length > 1000) return { ok: false, error: 'too_long', message: 'That text is too long.' };
+  const sid = props.getProperty('TWILIO_SID'), token = props.getProperty('TWILIO_TOKEN'), from = props.getProperty('TWILIO_NUMBER');
+  if (!sid || !token || !from) return { ok: false, error: 'not_set_up', message: 'The Twilio settings are missing in Script Properties.' };
+
+  const ss = openSheet_();
+  const sheet = ss.getSheetByName(JOBS_SHEET);
+  const rows = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), JOB_HEADERS.length).getValues();
+  const job = rows.filter(function (r) { return String(r[0]) === String(id); })[0];
+  if (!job) return { ok: false, error: 'not_found', message: 'That job was not found.' };
+  if (String(job[7]) !== 'Yes') return { ok: false, error: 'no_consent', message: 'This customer did not tick the box to get texts.' };
+  const to = digits_(job[6]);
+  if (!to) return { ok: false, error: 'no_phone', message: 'This job has no mobile number.' };
+
+  const res = UrlFetchApp.fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Messages.json', {
+    method: 'post',
+    headers: { Authorization: 'Basic ' + Utilities.base64Encode(sid + ':' + token) },
+    payload: { To: '+1' + to, From: from, Body: body },
+    muteHttpExceptions: true
+  });
+  var out = {};
+  try { out = JSON.parse(res.getContentText()); } catch (e) {}
+  if (res.getResponseCode() >= 300) {
+    return { ok: false, error: 'twilio', message: 'Twilio did not send it' + (out.message ? ': ' + out.message : '.') };
+  }
+  const texts = ss.getSheetByName(TEXTS_SHEET) || getOrCreate_(ss, TEXTS_SHEET, ['Received', 'Direction', 'From', 'To', 'Message', 'Photos', 'Twilio message ID']);
+  texts.appendRow([new Date(), 'Outgoing', from, '+1' + to, body, '', out.sid || '']);
+  if (changes) saveJob_(id, changes);
+  return { ok: true };
+}
+
+function readServices_(ss) {
+  const sheet = ss.getSheetByName(SERVICES_SHEET);
+  const rows = sheet && sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues() : [];
+  return rows.filter(function (r) { return String(r[0]).trim(); }).map(function (r) {
+    const price = Number(String(r[1]).replace(/[^0-9.]/g, ''));
+    return { name: String(r[0]).trim(), price: isNaN(price) ? 0 : price, phrase: String(r[2] || '').trim() };
+  });
+}
+
+function readTemplates_(ss) {
+  const sheet = ss.getSheetByName(TEMPLATES_SHEET);
+  const rows = sheet && sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues() : [];
+  return rows.filter(function (r) { return String(r[0]).trim() && String(r[3]).trim(); }).map(function (r) {
+    return { name: String(r[0]).trim(), kind: /^extra$/i.test(String(r[1]).trim()) ? 'Extra' : 'Step',
+      step: String(r[2] || '').trim(), text: String(r[3]) };
+  });
+}
 
 // ---------- helpers ----------
 
@@ -252,7 +360,7 @@ function syncJobs_(ss) {
       const pick = function (c) { return c < 0 ? '' : String(r[c]).trim(); };
       rows.push([id, r[0], pick(cols.name), pick(cols.email), pick(cols.address), pick(cols.city),
         pick(cols.mobile), pick(cols.texts) ? 'Yes' : 'No', pick(cols.work), firstStep,
-        '', '', '', '', new Date()]);
+        '', '', '', '', new Date(), '']);
     }
     if (rows.length) {
       jobs.getRange(jobs.getLastRow() + 1, 1, rows.length, JOB_HEADERS.length).setValues(rows);
