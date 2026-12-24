@@ -554,7 +554,7 @@ function bindJob(j) {
     });
   });
   function quoteChanges() { var p = picksOf(j); return { quoteItems: p, quote: String(quoteTotal(p)) }; }
-  if ($('qSave')) $('qSave').addEventListener('click', function () { state.picks = null; save(j, quoteChanges(), 'Quote saved'); });
+  if ($('qSave')) $('qSave').addEventListener('click', function () { var ch = quoteChanges(); state.picks = null; save(j, ch, 'Quote saved'); });
   if ($('qText')) $('qText').addEventListener('click', function () {
     var ch = quoteChanges();
     var jj = {}; for (var k in j) jj[k] = j[k]; jj.quoteItems = ch.quoteItems; jj.quote = ch.quote;
