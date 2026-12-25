@@ -89,6 +89,9 @@
   .toast { position:fixed; left:50%; transform:translateX(-50%); top:76px; background:var(--ink); color:var(--amber); border:2px solid var(--amber); border-radius:999px; padding:8px 16px; font-size:14px; font-weight:700; pointer-events:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.25); display:none; z-index:5; }
   .compose { background:var(--peach); }
   .paycard { gap:8px; }
+  .mtag { font-weight:800; font-size:12px; }
+  .yesbox { background:#fff; border:2px solid var(--ink); border-radius:10px; padding:8px 10px; font-size:14px; }
+  .yesbadge { background:#1E7B34; color:#fff; border-radius:8px; padding:1px 6px; font-size:11px; margin-left:4px; }
   .nextline { font-size:12px; font-weight:700; color:var(--purple); }
   .nextcard { background:var(--amber); gap:6px; }
   .nextcard .label { color:var(--ink); opacity:.8; }
@@ -326,7 +329,8 @@ function jobCard(j) {
   var right = j.paid !== '' && j.paid != null ? '<span class="paid">Paid ' + esc(money(j.paid)) + '</span>' : '<span style="font-weight:700;color:var(--ink)">' + esc(money(j.quote)) + '</span>';
   return '<button class="job" data-id="' + esc(j.id) + '"><span class="row"><span class="name">' + esc(j.name || 'No name') + '</span>' +
     chip(j.status, dateLine(j)) + '</span><span class="row sub"><span>' + esc(j.address || j.city || ('Requested ' + j.submitted)) + '</span>' + right + '</span>' +
-    (kindOf(j.status) !== 'closed' && nextStep(j) ? '<span class="nextline">Next: ' + esc(nextStep(j)) + '</span>' : '') + '</button>';
+    (kindOf(j.status) !== 'closed' && nextStep(j) ? '<span class="nextline">Next: ' + esc(nextStep(j)) +
+      (actionOf(nextStep(j)) === 'accepted' && replyYes(j) ? ' <span class="yesbadge">Replied yes</span>' : '') + '</span>' : '') + '</button>';
 }
 
 function matches(j) {
@@ -337,7 +341,7 @@ function matches(j) {
 
 function bindCards() {
   document.querySelectorAll('.job').forEach(function (el) {
-    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); state.jobTab = 'steps'; state.compose = null; state.picks = null; state.draft = ''; state.payForm = false; state.dateForm = ''; state.otherDesc = ''; state.otherPrice = ''; render(); $('app').scrollTop = 0; });
+    el.addEventListener('click', function () { state.openId = el.getAttribute('data-id'); state.jobTab = 'steps'; state.compose = null; state.picks = null; state.draft = ''; state.payForm = false; state.dateForm = ''; state.otherDesc = ''; state.otherPrice = ''; state.emailSubject = ''; state.emailDraft = ''; render(); $('app').scrollTop = 0; });
   });
 }
 
@@ -568,19 +572,20 @@ function renderJob() {
     '<div class="btn3">' +
       '<a class="act hot' + (j.address ? '' : ' off') + '" href="' + esc(mapUrl) + '" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"></path><circle cx="12" cy="9" r="2.5"></circle></svg>Maps</a>' +
       (state.calling && tel ? '<button class="act" id="twCall">Call</button>' : '<a class="act' + (tel ? '' : ' off') + '" href="' + esc(tel || '#') + '">Call</a>') +
-      '<a class="act' + (j.email ? '' : ' off') + '" href="' + esc(j.email ? 'mailto:' + j.email : '#') + '">Email</a>' +
+      (j.email ? '<button class="act" id="emailBtn">Email</button>' : '<a class="act off" href="#">Email</a>') +
     '</div>' +
     '<div class="sub">Mobile: ' + esc(j.mobile || 'none given') + ' · Texts OK: ' + esc(j.textsOk) + '</div>' +
-    (state.calling && tel ? '<div class="sub" style="font-size:12px">Call rings your phone first. Press any key when you answer, and it calls the customer from the business number. <a href="' + esc(tel) + '">Call from my own number instead</a></div>' : '') +
+    (state.calling && tel ? '<div class="sub" style="font-size:12px">Call rings your phone first. Press any key when you answer, and it calls the customer from the business number. <a href="' + esc(tel) + '">Call from my own number instead</a> · <button class="linkx" id="changePhone">Change the phone that rings</button></div>' : '') +
+    (j.email ? '<div class="sub" style="font-size:12px">Email sends from the business address. <a href="' + esc('mailto:' + j.email) + '">Use my own mail app instead</a></div>' : '') +
     (j.startDate ? '<div class="sub"><strong>Start date:</strong> ' + esc(longDate(j.startDate)) + '</div>' : '') +
     (j.paid !== '' && j.paid != null ? '<div class="paybox"><strong>Paid ' + esc(money(j.paid)) + '</strong>' + (j.howPaid ? ' by ' + esc(j.howPaid) : '') +
       (j.paidOn ? ' on ' + esc(shortDate(j.paidOn)) : '') + (j.tip ? ', including a ' + esc(money(j.tip)) + ' tip' : '') + '</div>' : '') +
     (j.work ? '<div class="said"><strong>They said:</strong> “' + esc(j.work) + '”</div>' : '') +
   '</div>';
 
-  var tabs = [['steps', 'Steps'], ['quote', 'Quote'], ['texts', 'Texts'], ['notes', 'Notes']];
+  var tabs = [['steps', 'Steps'], ['quote', 'Quote'], ['texts', 'Messages'], ['notes', 'Notes']];
   html += '<div class="tabs" role="tablist" aria-label="Job sections">' + tabs.map(function (t) {
-    return '<button class="tab" role="tab" data-t="' + t[0] + '" aria-selected="' + (state.jobTab === t[0]) + '">' + t[1] + (t[0] === 'texts' && j.texts.length ? ' (' + j.texts.length + ')' : '') + '</button>';
+    return '<button class="tab" role="tab" data-t="' + t[0] + '" aria-selected="' + (state.jobTab === t[0]) + '">' + t[1] + (t[0] === 'texts' && messagesOf(j).length ? ' (' + messagesOf(j).length + ')' : '') + '</button>';
   }).join('') + '</div>';
 
   if (state.jobTab === 'steps') html += stepsTab(j);
@@ -731,6 +736,7 @@ function composeCard(j) {
       ? '<button id="cSend" class="primary">Send text</button>'
       : '<button id="cCopy" class="primary">Copy text</button><div class="hint">Texting is turned off in the server settings, so this copies the text for you to send.</div>';
   }
+  if (j.email && !(c.free && c.close)) html += '<button id="cEmail" class="pill">Email it instead, from the business address</button>';
   html += '<div class="send-row">' + (c.step && c.step !== j.status ? '<button id="cMove" class="pill" style="flex:1">' + (kindOf(c.step) === 'declined' ? 'Close without texting' : 'Move on without texting') + '</button>' : '') +
     '<button id="cCancel" class="ghost" style="flex:1">Cancel</button></div></div>';
   return html;
@@ -764,8 +770,11 @@ function stepsTab(j) {
     var hint = (a === 'text' && !tpl) ? 'No text goes with this step, so this just marks it done.' : t[0];
     var label = (a === 'text' && !tpl) ? 'Mark done' : t[1];
     var why = blockedReason(j, next);
+    var yes = a === 'accepted' ? replyYes(j) : null;
     html += '<div class="card nextcard"><div class="label">NEXT STEP</div>' +
       '<div class="display next-title">' + esc(next) + '</div>' +
+      (yes ? '<div class="yesbox"><strong>Looks like a yes.</strong> ' + esc(String(j.name || 'They').split(' ')[0]) + ' replied by ' + (yes.kind === 'email' ? 'email' : 'text') +
+        ' on ' + esc(yes.at) + ': “' + esc(String(yes.body).slice(0, 140)) + '”</div>' : '') +
       '<div class="sub">' + esc(why || hint) + '</div>' +
       '<button class="primary" id="doNext" data-s="' + esc(next) + '">' + esc(why && a === 'send-quote' ? 'Go to the quote' : label) + '</button></div>';
   } else if (kindOf(j.status) === 'closed') {
@@ -868,20 +877,47 @@ function quoteTab(j) {
   return html;
 }
 
+var BUSINESS_NAME = 'College Dude Mailbox Repair';
+// Texts and emails with this customer, oldest first.
+function messagesOf(j) {
+  var list = (j.texts || []).map(function (t, i) { return { kind: 'text', dir: t.dir, at: t.at, ms: t.ms || 0, i: i, body: t.body, photos: t.photos }; })
+    .concat((j.emails || []).map(function (e, i) { return { kind: 'email', dir: e.dir, at: e.at, ms: e.ms || 0, i: 1000 + i, body: e.body, subject: e.subject }; }));
+  return list.sort(function (a, b) { return (a.ms - b.ms) || (a.i - b.i); });
+}
+// A customer reply after our last message that reads like a yes.
+var YES_RE = /\b(yes|yep|yeah|yup|sure|sounds good|looks good|go ahead|book (it|me|us)|let'?s do it|please do|do it|ok|okay|perfect|great|deal)\b/i;
+var NO_RE = /\b(no|not|nope|don'?t|cancel|stop|too (much|high|expensive)|pass|hold off|later)\b/i;
+function replyYes(j) {
+  var list = messagesOf(j), last = -1;
+  for (var i = 0; i < list.length; i++) if (list[i].dir === 'out') last = i;
+  if (last < 0) return null;
+  for (var k = list.length - 1; k > last; k--) {
+    var m = list[k], text = (m.body || '').slice(0, 400);
+    if (YES_RE.test(text) && !NO_RE.test(text)) return m;
+  }
+  return null;
+}
+
 function textsTab(j) {
+  var list = messagesOf(j);
   var html = '<div class="card">';
-  if (!j.texts.length) html += '<div class="empty" style="padding:12px">No texts with this number yet.</div>';
-  else html += '<div class="msgs">' + j.texts.map(function (t) {
-    return '<div class="msg ' + (t.dir === 'out' ? 'out' : 'in') + '"><div class="bubble">' + esc(t.body) +
+  if (!list.length) html += '<div class="empty" style="padding:12px">No texts or emails with this customer yet.</div>';
+  else html += '<div class="msgs">' + list.map(function (t) {
+    return '<div class="msg ' + (t.dir === 'out' ? 'out' : 'in') + '"><div class="bubble">' +
+      (t.kind === 'email' ? '<span class="mtag">Email' + (t.subject ? ': ' + esc(t.subject) : '') + '</span>\n' : '') + esc(t.body) +
       (t.photos ? '\n[' + t.photos + ' photo' + (t.photos > 1 ? 's' : '') + ', see the Texts tab in the sheet]' : '') + '</div><div class="meta">' + esc(t.at) + '</div></div>';
   }).join('') + '</div>';
   if (state.texting && canText(j)) {
-    html += '<div class="send-row"><label for="dr" class="sr">Message</label><input id="dr" class="field" placeholder="Type a quick text" value="' + esc(state.draft) + '">' +
+    html += '<div class="label">TEXT</div><div class="send-row"><label for="dr" class="sr">Text message</label><input id="dr" class="field" placeholder="Type a quick text" value="' + esc(state.draft) + '">' +
       '<button id="drSend" class="dark" style="width:auto;padding:0 16px">Send</button></div>';
   } else if (!canText(j)) {
-    html += '<div class="hint">This customer didn\'t tick the box for texts, so texts can\'t go out from here.</div>';
-  } else {
-    html += '<div class="hint">Sending texts from here turns on once Twilio approves the campaign.</div>';
+    html += '<div class="hint">This customer said no to texts, so texts can\'t go out from here.</div>';
+  }
+  if (j.email) {
+    html += '<div class="label" id="emailBox">EMAIL FROM THE BUSINESS ADDRESS</div>' +
+      '<label for="es" class="sr">Subject</label><input id="es" class="field" value="' + esc(state.emailSubject || BUSINESS_NAME) + '">' +
+      '<label for="eb" class="sr">Email message</label><textarea id="eb" class="field" rows="5" placeholder="Hi ' + esc(String(j.name || '').split(' ')[0]) + ',">' + esc(state.emailDraft || '') + '</textarea>' +
+      '<button id="ebSend" class="dark">Send email to ' + esc(j.email) + '</button>';
   }
   return html + '</div>';
 }
@@ -965,8 +1001,52 @@ function callCustomer(j) {
   });
 }
 
+function sendEmail(j, subject, body, changes, msg) {
+  if (state.busy) return;
+  if (!window.confirm('Send this email from the business address to ' + j.email + '?')) return;
+  state.busy = true;
+  document.querySelectorAll('main button').forEach(function (b) { b.disabled = true; });
+  var full = null;
+  if (changes) { full = { status: j.status, startDate: j.startDate, quote: j.quote, notes: j.notes, quoteItems: j.quoteItems || [] }; for (var k in changes) full[k] = changes[k]; }
+  api('sendEmail', { id: j.id, subject: subject, body: body, changes: full }).then(function () {
+    state.busy = false; state.compose = null; state.emailDraft = ''; state.emailSubject = '';
+    if (changes && changes.status && kindOf(changes.status) === 'closed') { state.openId = null; msg = 'Emailed. Job finished, it\'s under Past now.'; }
+    toast(msg || 'Email sent'); load(true);
+  }).catch(function (e) {
+    state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
+    toast('Not sent: ' + (e.message || e));
+  });
+}
+
 function bindJob(j) {
   if ($('twCall')) $('twCall').addEventListener('click', function () { callCustomer(j); });
+  if ($('changePhone')) $('changePhone').addEventListener('click', function () {
+    var cur = localStorage.getItem(MYPHONE_KEY) || '';
+    var v = window.prompt('Which cell phone should Twilio ring when you tap Call on this phone?', cur ? '(' + cur.slice(0, 3) + ') ' + cur.slice(3, 6) + '-' + cur.slice(6) : '');
+    if (v === null) return;
+    v = v.replace(/\D/g, '').slice(-10);
+    if (v.length !== 10) { toast('Enter a 10-digit number'); return; }
+    localStorage.setItem(MYPHONE_KEY, v); toast('Saved. Call will ring that number.');
+  });
+  if ($('emailBtn')) $('emailBtn').addEventListener('click', function () {
+    state.jobTab = 'texts'; renderJob();
+    var box = $('emailBox'); if (box && box.scrollIntoView) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if ($('eb')) $('eb').focus();
+  });
+  if ($('es')) $('es').addEventListener('input', function () { state.emailSubject = $('es').value; });
+  if ($('eb')) $('eb').addEventListener('input', function () { state.emailDraft = $('eb').value; });
+  if ($('ebSend')) $('ebSend').addEventListener('click', function () {
+    var body = ($('eb').value || '').trim();
+    if (!body) { toast('Type the email first'); return; }
+    sendEmail(j, ($('es').value || '').trim() || BUSINESS_NAME, body, null, 'Email sent');
+  });
+  if ($('cEmail')) $('cEmail').addEventListener('click', function () {
+    var c = state.compose, body = String(c.text || '').replace(/\s*Reply STOP to opt out\.?/i, '').trim();
+    if (!body) { toast('Type the message first'); return; }
+    var mv = c.step && c.step !== j.status ? { status: c.step } : null;
+    if (c.free && c.close) mv = null;
+    sendEmail(j, BUSINESS_NAME + (c.title && !c.free ? ' - ' + c.title : ''), body, mv, mv ? 'Emailed. Moved to ' + c.step : 'Email sent');
+  });
   // Next step button: does the step's action.
   if ($('doNext')) $('doNext').addEventListener('click', function () { doAction(j, $('doNext').getAttribute('data-s')); });
   // Pauses, declines and extra texts.

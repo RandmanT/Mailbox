@@ -131,6 +131,7 @@ function doPost(e) {
     if (req.action === 'matchPayment') { matchPayment_(String(req.paymentId || ''), String(req.jobId || '')); return json_({ ok: true }); }
     if (req.action === 'ignorePayment') { ignorePayment_(String(req.paymentId || '')); return json_({ ok: true }); }
     if (req.action === 'callCustomer') return json_(callCustomer_(String(req.id || ''), String(req.phone || '')));
+    if (req.action === 'sendEmail') return json_(sendEmail_(String(req.id || ''), String(req.subject || ''), String(req.body || ''), req.changes || null));
     if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
@@ -270,6 +271,7 @@ function getData_() {
   const tz = ss.getSpreadsheetTimeZone();
   const steps = readSteps_(ss);
   const texts = readTexts_(ss, tz);
+  const emails = readEmails_(ss, tz);
   const sheet = ss.getSheetByName(JOBS_SHEET);
   const values = sheet.getLastRow() > 1
     ? sheet.getRange(2, 1, sheet.getLastRow() - 1, JOB_HEADERS.length).getValues() : [];
@@ -288,7 +290,8 @@ function getData_() {
       quoteItems: String(r[15] || '') ? String(r[15]).split('\n') : [],
       paid: r[16] === '' ? '' : Number(r[16]), howPaid: String(r[17] || ''), tip: r[18] === '' ? '' : Number(r[18]),
       paidOn: fmtDate_(r[19], tz, 'yyyy-MM-dd'),
-      texts: phone ? (texts[phone] || []) : []
+      texts: phone ? (texts[phone] || []) : [],
+      emails: String(r[3] || '').trim() ? (emails[String(r[3]).trim().toLowerCase()] || []) : []
     };
   });
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
@@ -695,7 +698,7 @@ function readTexts_(ss, tz) {
     const phone = digits_(incoming ? r[2] : r[3]);
     if (!phone) return;
     (out[phone] = out[phone] || []).push({
-      at: fmtDate_(r[0], tz, 'MMM d, h:mm a'), dir: incoming ? 'in' : 'out',
+      at: fmtDate_(r[0], tz, 'MMM d, h:mm a'), ms: r[0] instanceof Date ? r[0].getTime() : 0, dir: incoming ? 'in' : 'out',
       body: String(r[4]), photos: String(r[5]) ? String(r[5]).split('\n').length : 0
     });
   });
@@ -737,7 +740,10 @@ function setupPayments() {
 }
 
 /** Runs every 15 minutes. */
-function checkPayments() { checkPaymentEmails_(7); }
+function checkPayments() {
+  checkPaymentEmails_(7);
+  checkCustomerEmails_(7);
+}
 
 function checkPaymentEmails_(days) {
   const lock = LockService.getScriptLock();
@@ -934,4 +940,100 @@ function callCustomer_(id, phone) {
   sheet.getRange(row + 2, 14).setValue(Utilities.formatDate(new Date(), tz, 'MMM d, yyyy h:mm a') + ': Called from the business number' +
     (job[13] ? '\n' + job[13] : ''));
   return { ok: true };
+}
+
+// ---------- email from the business address ----------
+// Emails go out from this Google account, the business Gmail, and are logged
+// in the Emails tab. Replies from customers are read in every 15 minutes by
+// the same timer that reads payment emails (set up by setupPayments).
+
+const BUSINESS_NAME = 'College Dude Mailbox Repair';
+const EMAILS_SHEET = 'Emails';
+const EMAIL_HEADERS = ['When', 'Direction', 'Job ID', 'Email', 'Subject', 'Message', 'Gmail ID'];
+
+function sendEmail_(id, subject, body, changes) {
+  subject = subject.trim() || BUSINESS_NAME;
+  body = body.trim();
+  if (!body) return { ok: false, error: 'empty', message: 'The email is empty.' };
+  if (body.length > 10000) return { ok: false, error: 'too_long', message: 'That email is too long.' };
+  const ss = openSheet_();
+  const sheet = ss.getSheetByName(JOBS_SHEET);
+  const rows = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), JOB_HEADERS.length).getValues();
+  var row = -1;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === String(id)) { row = i; break; }
+  if (row < 0) return { ok: false, error: 'not_found', message: 'That job was not found.' };
+  const to = String(rows[row][3] || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return { ok: false, error: 'no_email', message: 'This job has no valid email address.' };
+  GmailApp.sendEmail(to, subject.slice(0, 200), body, { name: BUSINESS_NAME });
+  const tz = ss.getSpreadsheetTimeZone();
+  getOrCreate_(ss, EMAILS_SHEET, EMAIL_HEADERS).appendRow([new Date(), 'Sent', String(id), to.toLowerCase(), subject.slice(0, 200), body, '']);
+  sheet.getRange(row + 2, 14).setValue(Utilities.formatDate(new Date(), tz, 'MMM d, yyyy h:mm a') + ': Emailed "' + subject.slice(0, 80) + '"' +
+    (rows[row][13] ? '\n' + rows[row][13] : ''));
+  if (changes) saveJob_(id, changes);
+  return { ok: true };
+}
+
+/** Logs new emails from customers (anyone whose address is on a job) in the Emails tab. */
+function checkCustomerEmails_(days) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return 0;
+  try {
+    const ss = openSheet_();
+    const jobs = ss.getSheetByName(JOBS_SHEET);
+    if (!jobs || jobs.getLastRow() < 2) return 0;
+    const byAddress = {};
+    jobs.getRange(2, 1, jobs.getLastRow() - 1, 4).getValues().forEach(function (r) {
+      const a = String(r[3] || '').trim().toLowerCase();
+      if (r[0] && /^[^@\s()"]+@[^@\s()"]+\.[a-z]{2,}$/.test(a)) byAddress[a] = String(r[0]);
+    });
+    const addresses = Object.keys(byAddress);
+    if (!addresses.length) return 0;
+    const sheet = getOrCreate_(ss, EMAILS_SHEET, EMAIL_HEADERS);
+    const known = {};
+    if (sheet.getLastRow() > 1) sheet.getRange(2, 7, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0]) known[String(r[0])] = true; });
+    const rows = [];
+    for (var i = 0; i < addresses.length; i += 20) {
+      const q = 'newer_than:' + days + 'd -in:sent -in:spam -in:trash from:(' + addresses.slice(i, i + 20).join(' OR ') + ')';
+      GmailApp.search(q, 0, 50).forEach(function (thread) {
+        thread.getMessages().forEach(function (m) {
+          const id = m.getId();
+          if (known[id]) return;
+          const from = senderAddress_(m.getFrom());
+          if (!byAddress[from]) return;
+          known[id] = true;
+          rows.push([m.getDate(), 'Received', byAddress[from], from, String(m.getSubject()).slice(0, 200), stripQuoted_(m.getPlainBody()).slice(0, 2000), id]);
+        });
+      });
+    }
+    if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, EMAIL_HEADERS.length).setValues(rows);
+    return rows.length;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Keeps the new part of a reply and drops the quoted earlier emails under it. */
+function stripQuoted_(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const out = [];
+  for (var i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*On .{5,200}wrote:\s*$/.test(l) || /^\s*-{2,}\s*Original Message/i.test(l) || /^\s*From: .+/.test(l) && out.length) break;
+    if (/^\s*>/.test(l)) continue;
+    out.push(l);
+  }
+  return out.join('\n').trim();
+}
+
+function readEmails_(ss, tz) {
+  const sheet = ss.getSheetByName(EMAILS_SHEET);
+  const out = {};
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues().forEach(function (r) {
+    const a = String(r[3] || '').trim().toLowerCase();
+    if (!a) return;
+    (out[a] = out[a] || []).push({ at: fmtDate_(r[0], tz, 'MMM d, h:mm a'), ms: r[0] instanceof Date ? r[0].getTime() : 0,
+      dir: String(r[1]) === 'Sent' ? 'out' : 'in', subject: String(r[4]), body: String(r[5]) });
+  });
+  return out;
 }
