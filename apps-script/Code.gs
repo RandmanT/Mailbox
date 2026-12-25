@@ -96,6 +96,8 @@ function doPost(e) {
     if (req.action === 'saveJob') { saveJob_(req.id, req.changes || {}); return json_({ ok: true }); }
     if (req.action === 'declineJob') { declineJob_(req.id, String(req.reason || 'Deleted')); return json_({ ok: true }); }
     if (req.action === 'restoreJob') { restoreJob_(req.id); return json_({ ok: true }); }
+    if (req.action === 'matchPayment') { matchPayment_(String(req.paymentId || ''), String(req.jobId || '')); return json_({ ok: true }); }
+    if (req.action === 'ignorePayment') { ignorePayment_(String(req.paymentId || '')); return json_({ ok: true }); }
     if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
@@ -247,7 +249,7 @@ function getData_() {
   });
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
   const props = PropertiesService.getScriptProperties();
-  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz), declined: readDeclined_(ss, tz),
+  return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz), declined: readDeclined_(ss, tz), payments: readPayments_(ss, tz),
     texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes' };
 }
 
@@ -288,7 +290,7 @@ function saveJob_(id, changes) {
       const pm = changes.payment;
       const toNum = function (v) { var t = String(v == null ? '' : v).replace(/[^0-9.]/g, ''); return t === '' ? '' : Number(t); };
       paid = toNum(pm.paid); tip = toNum(pm.tip); how = String(pm.how || '').slice(0, 40);
-      paidOn = paid === '' ? '' : new Date();
+      paidOn = paid === '' ? '' : (pm.on instanceof Date ? pm.on : new Date());
       if (changes.payment.clear) { paid = ''; tip = ''; how = ''; paidOn = ''; }
     }
     sheet.getRange(row, 10, 1, 11).setValues([[status, start, quote,
@@ -568,4 +570,183 @@ function digits_(v) {
 
 function fmtDate_(v, tz, pattern) {
   return v instanceof Date ? Utilities.formatDate(v, tz, pattern) : (v ? String(v) : '');
+}
+
+// ---------- payment emails (Venmo and Zelle) ----------
+//
+// checkPayments reads new Venmo and Zelle payment emails in this Google
+// account every 15 minutes and lists them in the Payments tab. Nothing is
+// marked paid here: the jobs page suggests a job, and you confirm it.
+// Only Zelle emails from ZELLE_SENDER count: the address your bank sends its
+// Zelle deposit emails from. Left blank, Zelle emails are skipped. The Script
+// Property ZELLE_FROM, if set, is used in its place.
+const ZELLE_SENDER = '';
+
+const PAYMENTS_SHEET = 'Payments';
+const PAYMENT_HEADERS = ['Email ID', 'Received', 'Paid by', 'Amount', 'Method', 'Memo', 'Sent from', 'Subject', 'Status', 'Job ID', 'Matched on'];
+
+/** Run once from the editor: makes the Payments tab, reads the last 30 days and checks every 15 minutes after that. */
+function setupPayments() {
+  const ss = openSheet_();
+  getOrCreate_(ss, PAYMENTS_SHEET, PAYMENT_HEADERS);
+  ScriptApp.getProjectTriggers()
+    .filter(function (t) { return t.getHandlerFunction() === 'checkPayments'; })
+    .forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('checkPayments').timeBased().everyMinutes(15).create();
+  const added = checkPaymentEmails_(30);
+  Logger.log('Payments set up. Payments found in the last 30 days: ' + added + '. It checks again every 15 minutes.');
+}
+
+/** Runs every 15 minutes. */
+function checkPayments() { checkPaymentEmails_(7); }
+
+function checkPaymentEmails_(days) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return 0;
+  try {
+    const ss = openSheet_();
+    const sheet = getOrCreate_(ss, PAYMENTS_SHEET, PAYMENT_HEADERS);
+    const known = {};
+    if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues().forEach(function (r) { known[String(r[0])] = true; });
+    const zelleFrom = String(PropertiesService.getScriptProperties().getProperty('ZELLE_FROM') || ZELLE_SENDER).trim().toLowerCase();
+    const rows = [];
+    GmailApp.search('newer_than:' + days + 'd (from:venmo@venmo.com OR zelle) -in:sent -in:spam -in:trash', 0, 100).forEach(function (thread) {
+      thread.getMessages().forEach(function (m) {
+        const id = m.getId();
+        if (known[id]) return;
+        const p = parsePaymentEmail_(m.getFrom(), m.getSubject(), m.getPlainBody(), zelleFrom);
+        if (!p) return;
+        known[id] = true;
+        rows.push([id, m.getDate(), p.name, p.amount, p.method, p.memo, senderAddress_(m.getFrom()), String(m.getSubject()).slice(0, 200), 'New', '', '']);
+      });
+    });
+    if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, PAYMENT_HEADERS.length).setValues(rows);
+    return rows.length;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function senderAddress_(from) {
+  const m = /<([^>]+)>/.exec(String(from));
+  return (m ? m[1] : String(from)).trim().toLowerCase();
+}
+
+/** Turns one email into { method, name, amount, memo }, or null if it isn't money coming in. */
+function parsePaymentEmail_(from, subject, body, zelleFrom) {
+  const sender = senderAddress_(from);
+  const subj = String(subject || '').replace(/\s+/g, ' ').trim();
+  const text = String(body || '');
+  const money = function (s) { return Number(String(s).replace(/,/g, '')); };
+
+  if (sender === 'venmo@venmo.com') {
+    // "Pat Doe paid you $130.00" or "Pat Doe paid your $130.00 request"
+    var v = /^(.+?) paid you(?:r)? \$([0-9,]+(?:\.[0-9]{2})?)/i.exec(subj);
+    if (!v || /^you\b/i.test(v[1])) return null;
+    return { method: 'Venmo', name: v[1].trim(), amount: money(v[2]), memo: venmoMemo_(text) };
+  }
+
+  if (!/zelle/i.test(subj + ' ' + text)) return null;
+  if (!zelleFrom || sender !== zelleFrom) return null;
+  const all = (subj + '\n' + text).replace(/\u00ae/g, ' ').replace(/[ \t]+/g, ' ');
+  // Money going out, requests and reminders are not payments to you.
+  if (/\byou (?:have )?sent\b|\byou'?ve sent\b|\brequested\b|\brequest(?:ed)? money\b|\bpayment request\b|\bpayment to\b/i.test(subj)) return null;
+  const amt = '\\$([0-9,]+(?:\\.[0-9]{2})?)';
+  const who = '([A-Za-z][A-Za-z0-9 .\'&-]{1,60}?)';
+  const patterns = [
+    // One bank's wording: "deposited the $50.00 Zelle payment from PAT DOE (confirmation number ...)"
+    new RegExp(amt + ' Zelle ?(?:payment )?from ' + who + '(?: ?\\(|[.,\\n]| on | has |$)', 'i'),
+    new RegExp('received ' + amt + ' from ' + who + '(?:[.,\\n]| on | via | with |$)', 'i'),
+    new RegExp(who + ' sent you ' + amt, 'i'),
+    new RegExp('payment of ' + amt + ' from ' + who + '(?:[.,\\n]| on | via | has |$)', 'i')
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    const z = patterns[i].exec(all);
+    if (!z) continue;
+    const nameFirst = i === 2;
+    const name = (nameFirst ? z[1] : z[2]).replace(/[\s-]+$/, '').trim();
+    const amount = money(nameFirst ? z[2] : z[1]);
+    if (!(amount > 0) || /^you$/i.test(name)) continue;
+    return { method: 'Zelle', name: name, amount: amount, memo: zelleMemo_(all) };
+  }
+  return null;
+}
+
+// The memo sits between the amount and "See transaction", as in
+// "paid you $ 90. 00 Mailbox See transaction" or the same over several lines.
+function venmoMemo_(text) {
+  const t = String(text);
+  const end = t.search(/\[?see transaction/i);
+  if (end < 0) return '';
+  const before = t.slice(Math.max(0, end - 400), end);
+  const at = before.toLowerCase().lastIndexOf('paid you');
+  if (at < 0) return '';
+  const memo = before.slice(at + 8).replace(/^r?\s*\$\s*[0-9,]+(?:\s*\.?\s*[0-9]{2})?(?:\s*request\b)?/, '')
+    .replace(/[|#*]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return memo.slice(0, 200);
+}
+
+function zelleMemo_(text) {
+  const m = /\b(?:memo|message|note)\s*:?\s*(.+)/i.exec(text);
+  return m ? m[1].trim().slice(0, 200) : '';
+}
+
+function readPayments_(ss, tz) {
+  const sheet = ss.getSheetByName(PAYMENTS_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, PAYMENT_HEADERS.length).getValues()
+    .filter(function (r) { return r[0] && String(r[8]) === 'New'; })
+    .map(function (r) {
+      return { id: String(r[0]), on: fmtDate_(r[1], tz, 'yyyy-MM-dd'), when: fmtDate_(r[1], tz, 'MMM d, h:mm a'),
+        name: String(r[2]), amount: Number(r[3]) || 0, method: String(r[4]), memo: String(r[5]), sender: String(r[6]) };
+    })
+    .sort(function (a, b) { return a.on < b.on ? 1 : -1; });
+}
+
+function findPaymentRow_(sheet, paymentId) {
+  if (sheet.getLastRow() < 2) return -1;
+  const ids = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(paymentId)) return i + 2;
+  return -1;
+}
+
+/** Records a payment email on a job after you confirm it on the jobs page. */
+function matchPayment_(paymentId, jobId) {
+  const ss = openSheet_();
+  const tz = ss.getSpreadsheetTimeZone();
+  const pays = ss.getSheetByName(PAYMENTS_SHEET);
+  const prow = pays ? findPaymentRow_(pays, paymentId) : -1;
+  if (prow < 0) throw new Error('That payment was not found. Reload the page.');
+  const p = pays.getRange(prow, 1, 1, PAYMENT_HEADERS.length).getValues()[0];
+  if (String(p[8]) !== 'New') throw new Error('That payment was already handled. Reload the page.');
+
+  const jobs = ss.getSheetByName(JOBS_SHEET);
+  const ids = jobs.getRange(2, 1, Math.max(jobs.getLastRow() - 1, 1), 1).getValues();
+  var row = -1;
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(jobId)) { row = i + 2; break; }
+  if (row < 0) throw new Error('That job was not found. Reload the page.');
+  const j = jobs.getRange(row, 1, 1, JOB_HEADERS.length).getValues()[0];
+  if (j[16] !== '' && j[16] != null) throw new Error('That job already has a payment recorded.');
+
+  const amount = Number(p[3]) || 0;
+  const quote = Number(j[11]) || 0;
+  const tip = quote > 0 && amount > quote ? Math.round((amount - quote) * 100) / 100 : 0;
+  const steps = readSteps_(ss);
+  const flow = steps.filter(function (s) { return s.kind !== 'side' && s.kind !== 'declined'; }).map(function (s) { return s.name; });
+  const pay = steps.filter(function (s) { return s.kind === 'payment'; })[0];
+  const status = pay && flow.indexOf(String(j[9])) < flow.indexOf(pay.name) ? pay.name : String(j[9]);
+  saveJob_(jobId, {
+    status: status, startDate: j[10] instanceof Date ? Utilities.formatDate(j[10], tz, 'yyyy-MM-dd') : '',
+    quote: j[11], notes: j[12], quoteItems: String(j[15] || '') ? String(j[15]).split('\n') : [],
+    payment: { paid: amount, tip: tip, how: String(p[4]), on: p[1] }
+  });
+  pays.getRange(prow, 9, 1, 3).setValues([['Matched', String(jobId), new Date()]]);
+}
+
+/** Marks a payment email as not for a job, so it stops showing. */
+function ignorePayment_(paymentId) {
+  const sheet = openSheet_().getSheetByName(PAYMENTS_SHEET);
+  const row = sheet ? findPaymentRow_(sheet, paymentId) : -1;
+  if (row < 0) throw new Error('That payment was not found. Reload the page.');
+  sheet.getRange(row, 9, 1, 3).setValues([['Not a job', '', new Date()]]);
 }
