@@ -89,6 +89,25 @@
   .toast { position:fixed; left:50%; transform:translateX(-50%); top:76px; background:var(--ink); color:var(--amber); border:2px solid var(--amber); border-radius:999px; padding:8px 16px; font-size:14px; font-weight:700; pointer-events:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.25); display:none; z-index:5; }
   .compose { background:var(--peach); }
   .paycard { gap:8px; }
+  .nextline { font-size:12px; font-weight:700; color:var(--purple); }
+  .nextcard { background:var(--amber); gap:6px; }
+  .nextcard .label { color:var(--ink); opacity:.8; }
+  .nextcard .sub { color:var(--ink); }
+  .next-title { font-size:22px; line-height:1.1; }
+  .nextcard .primary { background:var(--ink); color:var(--amber); }
+  .done-card { background:#E4F6E7; }
+  .timeline { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; }
+  .timeline li { display:flex; align-items:center; gap:10px; min-height:34px; position:relative; }
+  .timeline li:not(:last-child)::after { content:''; position:absolute; left:11px; top:26px; height:16px; border-left:2px solid var(--ink); opacity:.25; }
+  .tl-dot { flex:none; width:24px; height:24px; border-radius:50%; border:2px solid var(--ink); display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; background:#fff; }
+  .timeline li.done .tl-dot { background:var(--ink); color:var(--amber); }
+  .timeline li.next .tl-dot { background:var(--amber); }
+  .timeline li.later { opacity:.55; }
+  .tl-name { flex:1; min-width:0; font-weight:600; font-size:14px; }
+  .timeline li.next .tl-name { font-weight:800; }
+  .tl-note { font-size:12px; font-weight:700; white-space:nowrap; }
+  .pickgrid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .pickgrid .pill[aria-pressed=true] { background:var(--ink); color:var(--amber); }
   .match { text-align:left; display:block; width:100%; padding:8px 12px; height:auto; }
   .check { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; }
   .check input { width:20px; height:20px; }
@@ -227,7 +246,9 @@ function save(job, changes, msg) {
   if (changes.payment) full.payment = changes.payment;
   for (var k in changes) full[k] = changes[k];
   api('saveJob', { id: job.id, changes: full }).then(function () {
-    state.busy = false; state.compose = null; state.payForm = false; state.dateForm = ''; toast(msg || 'Saved'); load(true);
+    state.busy = false; state.compose = null; state.payForm = false; state.dateForm = '';
+    if (changes.status && kindOf(changes.status) === 'closed') { state.openId = null; msg = 'Job finished. It\'s under Past now.'; }
+    toast(msg || 'Saved'); load(true);
   }).catch(function (e) {
     state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
     toast('Not saved: ' + (e.message || e));
@@ -304,7 +325,8 @@ function dateLine(j) {
 function jobCard(j) {
   var right = j.paid !== '' && j.paid != null ? '<span class="paid">Paid ' + esc(money(j.paid)) + '</span>' : '<span style="font-weight:700;color:var(--ink)">' + esc(money(j.quote)) + '</span>';
   return '<button class="job" data-id="' + esc(j.id) + '"><span class="row"><span class="name">' + esc(j.name || 'No name') + '</span>' +
-    chip(j.status, dateLine(j)) + '</span><span class="row sub"><span>' + esc(j.address || j.city || ('Requested ' + j.submitted)) + '</span>' + right + '</span></button>';
+    chip(j.status, dateLine(j)) + '</span><span class="row sub"><span>' + esc(j.address || j.city || ('Requested ' + j.submitted)) + '</span>' + right + '</span>' +
+    (kindOf(j.status) !== 'closed' && nextStep(j) ? '<span class="nextline">Next: ' + esc(nextStep(j)) + '</span>' : '') + '</button>';
 }
 
 function matches(j) {
@@ -579,41 +601,85 @@ function renderJob() {
   }
 }
 
-// The steps that need a check first. Found by name, so renaming them in the
-// Steps tab keeps working as long as the words "quote" and "schedul" stay in.
-function quoteStep() {
-  var t = state.templates.filter(function (x) { return /quote/i.test(x.name); })[0];
-  if (t && stepOf(t.step)) return t.step;
-  var s = state.steps.filter(function (x) { return x.kind === 'main' && /quote/i.test(x.name) && !/accept|approv|agree/i.test(x.name); })[0];
-  return s ? s.name : '';
+// ---------- what each step does ----------
+// The Steps tab's Action column says what a step does. A blank cell gets a
+// best guess from the step's kind and name, the same guess the server makes.
+function guessAction(step, index) {
+  var n = step.name.toLowerCase();
+  if (step.kind === 'payment') return 'payment';
+  if (step.kind === 'closed') return 'close';
+  if (step.kind === 'side' || step.kind === 'declined') return 'text';
+  if (index === 0 || /^new\b/.test(n)) return 'new';
+  if (/accept|approv|said yes|agree/.test(n)) return 'accepted';
+  if (/send.*quote|quote.*sent/.test(n)) return 'send-quote';
+  if (/quote|inspect|estimate/.test(n)) return 'quote';
+  if (/schedul/.test(n)) return 'schedule';
+  return 'text';
 }
-function scheduleStep() {
-  var s = state.steps.filter(function (x) { return x.kind === 'main' && /schedul/i.test(x.name); })[0];
-  return s ? s.name : '';
+function actionOf(name) {
+  for (var i = 0; i < state.steps.length; i++) {
+    var s = state.steps[i];
+    if (s.name === name) return s.action || guessAction(s, i);
+  }
+  return '';
 }
+function stepWith(action) { return state.steps.filter(function (s, i) { return (s.action || guessAction(s, i)) === action; })[0] || null; }
+function quoteStep() { var s = stepWith('send-quote'); return s ? s.name : ''; }
+function scheduleStep() { var s = stepWith('schedule'); return s ? s.name : ''; }
+function flowSteps() { return state.steps.filter(function (s) { return s.kind !== 'side' && s.kind !== 'declined'; }); }
 function hasPayment(j) { return j.paid !== '' && j.paid != null; }
 function unsavedQuote(j) {
   if (!state.picks) return false;
   return state.picks.slice().sort().join('\n') !== (j.quoteItems || []).slice().sort().join('\n');
 }
-// Why a step can't be picked yet, or '' when it can.
+// Why a step can't be done yet, or '' when it can.
 function blockedReason(j, name) {
-  var k = kindOf(name);
-  if (name === quoteStep()) {
+  var a = actionOf(name);
+  if (a === 'send-quote') {
     if (unsavedQuote(j)) return 'Save the quote on the Quote tab first.';
     if (!(Number(j.quote) > 0)) return 'Build and save a quote on the Quote tab first.';
   }
-  if (k === 'closed') {
-    var pay = state.steps.filter(function (x) { return x.kind === 'payment'; })[0];
-    var flow = state.steps.filter(function (x) { return x.kind !== 'side' && x.kind !== 'declined'; }).map(function (x) { return x.name; });
-    var before = pay ? flow[flow.indexOf(pay.name) - 1] : '';
-    if (pay && !hasPayment(j)) return 'Record the payment first.';
-    if (before && flow.indexOf(j.status) < flow.indexOf(before)) return 'Finish "' + before + '" first.';
+  if (a === 'close' || kindOf(name) === 'closed') {
+    if (stepWith('payment') && !hasPayment(j)) return 'Record the payment first.';
   }
   return '';
 }
+// The next thing to do on a job: the step after the one it's at.
+function nextStep(j) {
+  var flow = flowSteps().map(function (s) { return s.name; });
+  if (kindOf(j.status) === 'side') return scheduleStep() || null;
+  var at = flow.indexOf(j.status);
+  for (var i = at + 1; i < flow.length; i++) {
+    var a = actionOf(flow[i]);
+    if (a === 'new') continue;
+    if (a === 'payment' && hasPayment(j)) continue;
+    return flow[i];
+  }
+  return null;
+}
+// When each step happened, from the job's History column.
+function stepDates(j) {
+  var out = {};
+  String(j.history || '').split('\n').forEach(function (line) {
+    var m = /^(.+? \d{4}) [^:]*:\d\d [AP]M: (.+)$/.exec(line) || /^([A-Z][a-z]{2} \d{1,2}, \d{4})[^:]*: (.+)$/.exec(line);
+    if (m && !out[m[2]]) out[m[2]] = m[1].replace(/, \d{4}$/, '');
+  });
+  return out;
+}
+// The text that goes with a step: by its exact name, a near match, or what the step does.
+function tplForStep(name) {
+  if (!name) return null;
+  var norm = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+  var action = actionOf(name);
+  var exact = state.templates.filter(function (t) { return t.step === name; })[0];
+  if (exact) return exact;
+  var near = state.templates.filter(function (t) { return norm(t.step) === norm(name) || (action && norm(t.step) === action); })[0];
+  if (near) return near;
+  var hints = { 'new': /confirm|got your request|new request/, 'send-quote': /quote/, schedule: /schedul/, close: /thank/ };
+  var re = hints[action];
+  return re ? state.templates.filter(function (t) { return t.kind === 'Step' && (re.test(norm(t.name)) || re.test(norm(t.step))); })[0] || null : null;
+}
 function canText(j) { return j.textsOk === 'Yes' && String(j.mobile || '').replace(/\D/g, '').length >= 10; }
-function tplForStep(name) { return state.templates.filter(function (t) { return t.step === name; })[0] || null; }
 function picksOf(j) { return state.picks || (j.quoteItems || []).slice(); }
 // A one-off quote line is saved as "Description ($45)" in the Quote items column.
 function oneOff(item) {
@@ -653,56 +719,97 @@ function segments(t) {
 function composeCard(j) {
   var c = state.compose;
   var ok = canText(j);
-  var moveLabel = c.step && c.step !== j.status ? ' + move to ' + c.step : '';
+  var moveNote = c.step && c.step !== j.status ? (kindOf(c.step) === 'closed' ? 'Sending it finishes the job.' : kindOf(c.step) === 'declined' ? 'Sending it closes the request.' : 'Sending it moves the job to ' + c.step + '.') : '';
   var html = '<div class="card compose"><div class="display" style="font-size:17px">' + esc(c.title) + '</div>';
   if (!ok) html += '<div class="warn">This customer didn\'t tick the box for texts' + (j.mobile ? '' : ' or gave no mobile number') + ', so no text can go out.</div>';
   html += '<label for="ct" class="sr">Text message</label><textarea id="ct" class="field" rows="7"' + (c.free ? ' placeholder="Type your reply"' : '') + '>' + esc(c.text) + '</textarea>' +
-    '<div class="sub" id="seg">' + esc(segments(c.text)) + '</div>';
+    '<div class="sub" id="seg">' + esc(segments(c.text)) + '</div>' + (moveNote ? '<div class="sub">' + esc(moveNote) + '</div>' : '');
   if (c.free) html += '<label class="check"><input type="checkbox" id="cClose"' + (c.close ? ' checked' : '') + '> Also close this request (moves to Declined)</label>';
   if (ok) {
     html += state.texting
-      ? '<button id="cSend" class="primary">Send text' + esc(moveLabel) + '</button>'
-      : '<button id="cCopy" class="primary">Copy text' + esc(moveLabel) + '</button><div class="hint">Texting from the business number turns on once Twilio approves the campaign.</div>';
+      ? '<button id="cSend" class="primary">Send text</button>'
+      : '<button id="cCopy" class="primary">Copy text</button><div class="hint">Texting is turned off in the server settings, so this copies the text for you to send.</div>';
   }
-  html += '<div class="send-row">' + (c.step && c.step !== j.status ? '<button id="cMove" class="pill" style="flex:1">Just move to ' + esc(c.step) + '</button>' : '') +
+  html += '<div class="send-row">' + (c.step && c.step !== j.status ? '<button id="cMove" class="pill" style="flex:1">' + (kindOf(c.step) === 'declined' ? 'Close without texting' : 'Move on without texting') + '</button>' : '') +
     '<button id="cCancel" class="ghost" style="flex:1">Cancel</button></div></div>';
   return html;
 }
 
+// What the Next step button says and does, by action.
+var ACTION_TEXT = {
+  quote: ['Look at the mailbox and build the quote.', 'Open the quote'],
+  'send-quote': ['Check the quote text, then send it.', 'Review and send the quote'],
+  accepted: ['Tap this once the customer says yes.', 'Customer said yes'],
+  schedule: ['Pick the start date, then send the scheduled text.', 'Pick the start date'],
+  text: ['Check the text, then send it.', 'Review and send the text'],
+  payment: ['Record how they paid, and any tip.', 'Record the payment'],
+  close: ['Send the thank-you text. This finishes the job.', 'Send thank you and finish'],
+  done: ['Mark this step done when it is.', 'Mark done']
+};
+
 function stepsTab(j) {
-  var list = state.steps.filter(function (s) { return s.kind !== 'declined'; });
-  var declined = state.steps.filter(function (s) { return s.kind === 'declined'; });
-  var stepNames = state.steps.map(function (s) { return s.name; });
-  var looseTpls = state.templates.filter(function (t) { return t.kind === 'Extra' && stepNames.indexOf(t.step) < 0; });
-  var flow = list.filter(function (s) { return s.kind !== 'side'; }).map(function (s) { return s.name; });
-  var cur = flow.indexOf(j.status);
+  var flow = flowSteps();
+  var at = flow.map(function (s) { return s.name; }).indexOf(j.status);
+  var next = nextStep(j), dates = stepDates(j);
   var html = '';
-  var sched = scheduleStep();
-  if (kindOf(j.status) === 'side') html += '<div class="warn"><strong>' + esc(j.status) + ':</strong> ' + (sched ? 'tap ' + esc(sched) + ' to pick a new start date.' : 'pick a new start date.') + '</div>';
-  html += '<div class="steps">' + list.map(function (s, i) {
-    var fi = flow.indexOf(s.name);
-    var done = s.kind !== 'side' && cur >= 0 && fi >= 0 && fi < cur, now = s.name === j.status, tpl = tplForStep(s.name);
-    var sel = (state.compose && state.compose.step === s.name) || (state.payForm && s.kind === 'payment') || state.dateForm === s.name;
-    var act = s.kind === 'payment' ? (j.paid !== '' && j.paid != null ? 'Edit' : 'Record') : tpl ? (now ? 'Text' : 'Text + move') : (now ? 'Current' : 'Move here');
-    var note = now ? 'Where this job is now' : (s.kind === 'payment' && j.paid !== '' && j.paid != null ? 'Paid ' + money(j.paid) : '');
-    return '<button class="step' + (now || sel ? ' now' : '') + '" data-s="' + esc(s.name) + '"><span class="dot' + (done || now ? ' done' : '') + '">' + (done ? '✓' : (i + 1)) + '</span>' +
-      '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span class="step-label">' + esc(s.name) + '</span>' +
-      (note ? '<span class="sub" style="font-size:12px">' + esc(note) + '</span>' : '') + '</span>' +
-      '<span class="step-act">' + act + '</span></button>';
-  }).join('') + '</div>';
-  html += '<div class="hint">Tap a step to move the job there. ' + (quoteStep() ? esc(quoteStep()) + ' needs a saved quote, ' : '') +
-    (sched ? esc(sched) + ' asks for the start date, ' : '') + 'and the last step needs the payment recorded.</div>';
+
+  // The Next step card.
+  if (kindOf(j.status) === 'side') {
+    html += '<div class="warn"><strong>' + esc(j.status) + ':</strong> the job is paused. Pick a new start date to put it back on the schedule.</div>';
+  }
+  if (next) {
+    var a = actionOf(next), t = ACTION_TEXT[a] || ACTION_TEXT.text;
+    var tpl = tplForStep(next);
+    var hint = (a === 'text' && !tpl) ? 'No text goes with this step, so this just marks it done.' : t[0];
+    var label = (a === 'text' && !tpl) ? 'Mark done' : t[1];
+    var why = blockedReason(j, next);
+    html += '<div class="card nextcard"><div class="label">NEXT STEP</div>' +
+      '<div class="display next-title">' + esc(next) + '</div>' +
+      '<div class="sub">' + esc(why || hint) + '</div>' +
+      '<button class="primary" id="doNext" data-s="' + esc(next) + '">' + esc(why && a === 'send-quote' ? 'Go to the quote' : label) + '</button></div>';
+  } else if (kindOf(j.status) === 'closed') {
+    html += '<div class="card nextcard done-card"><div class="display next-title">Job finished</div><div class="sub">It shows under Past.</div></div>';
+  }
+
+  // Cards that open at the bottom: payment, date, text.
   if (state.payForm) html += payCard(j);
   if (state.dateForm) html += dateCard(j);
-  // One button per name, so a template and a step with the same name don't both show.
+  if (state.compose) html += composeCard(j);
+
+  // Progress: what's done, what's next, what's left.
+  html += '<div class="card"><div class="label">PROGRESS</div><ol class="timeline">' + flow.map(function (s, i) {
+    var cls = i <= at ? 'done' : (s.name === next ? 'next' : 'later');
+    if (s.kind === 'payment' && hasPayment(j)) cls = 'done';
+    var note = cls === 'done' ? (dates[s.name] || '') : (cls === 'next' ? 'Next' : '');
+    if (s.kind === 'payment' && hasPayment(j)) note = 'Paid ' + money(j.paid);
+    return '<li class="' + cls + '"><span class="tl-dot">' + (cls === 'done' ? '✓' : '') + '</span><span class="tl-name">' + esc(s.name) + '</span>' +
+      (note ? '<span class="tl-note">' + esc(note) + '</span>' : '') + '</li>';
+  }).join('') + '</ol>' +
+    '<button class="linkx" id="changeStep" aria-expanded="' + !!state.pickStep + '">' + (state.pickStep ? 'Done changing' : 'Change step') + '</button>';
+  if (state.pickStep) {
+    html += '<div class="hint" style="text-align:left">Use this to fix a mistake. It moves the job without sending anything.</div><div class="pickgrid">' +
+      flow.concat(state.steps.filter(function (s) { return s.kind === 'side'; })).map(function (s) {
+        return '<button class="pill pickstep" data-s="' + esc(s.name) + '"' + (s.name === j.status ? ' aria-pressed="true"' : '') + '>' + esc(s.name) + '</button>';
+      }).join('') + '</div>';
+  }
+  html += '</div>';
+
+  // Pauses and ways to close the request.
+  var stepNames = state.steps.map(function (s) { return s.name; });
+  var looseTpls = state.templates.filter(function (t) { return t.kind === 'Extra' && stepNames.indexOf(t.step) < 0; });
   var seen = {}, extras = [];
-  declined.forEach(function (s) { if (seen[s.name.toLowerCase()]) return; seen[s.name.toLowerCase()] = 1; extras.push('<button class="pill step-x" data-s="' + esc(s.name) + '">' + esc(s.name) + '</button>'); });
+  state.steps.filter(function (s) { return s.kind === 'side' && s.name !== j.status; }).forEach(function (s) {
+    seen[s.name.toLowerCase()] = 1; extras.push('<button class="pill step-x" data-s="' + esc(s.name) + '">' + esc(s.name) + '</button>');
+  });
+  state.steps.filter(function (s) { return s.kind === 'declined'; }).forEach(function (s) {
+    if (seen[s.name.toLowerCase()]) return; seen[s.name.toLowerCase()] = 1;
+    extras.push('<button class="pill step-x" data-s="' + esc(s.name) + '">' + esc(s.name) + '</button>');
+  });
   looseTpls.forEach(function (t) { if (seen[t.name.toLowerCase()] || seen[String(t.step).toLowerCase()]) return; seen[t.name.toLowerCase()] = 1; extras.push('<button class="pill step-x" data-t="' + esc(t.name) + '">' + esc(t.name) + '</button>'); });
   extras.push('<button class="pill" id="freeReply">Write a reply</button>');
   extras.push('<button class="pill danger" id="delJob">Delete request</button>');
-  html += '<div class="extras">' + extras.join('') + '</div>';
-  html += '<div class="hint">These close the request and move it to Declined. Write a reply lets you type your own text.</div>';
-  if (state.compose) html += composeCard(j);
+  html += '<div class="label" style="margin-top:4px">OTHER</div><div class="extras">' + extras.join('') + '</div>';
+  html += '<div class="hint">Unable to repair, Out of service area and Delete request close the request and move it to Declined.</div>';
   return html;
 }
 
@@ -756,7 +863,7 @@ function quoteTab(j) {
   if (unsavedQuote(j)) html += '<div class="warn">Not saved yet. Tap Save quote or Write the quote text.</div>';
   if (picks.length) html += '<div class="said"><strong>Quote will say:</strong> “…The cost will be ' + esc(money(total)) + ', which includes ' + esc(workText(picks) || 'the work') + '.”</div>';
   html += '<button id="qSave" class="pill"' + (picks.length || (j.quoteItems || []).length ? '' : ' disabled') + '>Save quote</button>' +
-    '<button id="qText" class="primary"' + (total > 0 ? '' : ' disabled') + '>Write the quote text</button></div>';
+    '<button id="qText" class="primary"' + (total > 0 ? '' : ' disabled') + '>Save and review the quote text</button></div>';
   return html;
 }
 
@@ -813,26 +920,54 @@ function sendText(j, body, changes, msg) {
   var full = null;
   if (changes) { full = { status: j.status, startDate: j.startDate, quote: j.quote, notes: j.notes, quoteItems: j.quoteItems || [] }; for (var k in changes) full[k] = changes[k]; }
   api('sendText', { id: j.id, body: body, changes: full }).then(function () {
-    state.busy = false; state.compose = null; state.draft = ''; toast(msg || 'Text sent'); load(true);
+    state.busy = false; state.compose = null; state.draft = '';
+    if (changes && changes.status && kindOf(changes.status) === 'closed') { state.openId = null; msg = 'Sent. Job finished, it\'s under Past now.'; }
+    toast(msg || 'Text sent'); load(true);
   }).catch(function (e) {
     state.busy = false; document.querySelectorAll('main button').forEach(function (b) { b.disabled = false; });
     toast('Not sent: ' + (e.message || e));
   });
 }
 
+function doAction(j, s) {
+  var a = actionOf(s), why = blockedReason(j, s);
+  state.payForm = false; state.dateForm = ''; state.compose = null; state.pickStep = false;
+  if (why) { toast(why); if (a === 'send-quote') { state.jobTab = 'quote'; renderJob(); } return; }
+  if (a === 'quote') { state.jobTab = 'quote'; renderJob(); return; }
+  if (a === 'payment') { state.payMethod = ''; state.payForm = true; showCard(); return; }
+  if (a === 'schedule') { state.dateForm = s; showCard(); return; }
+  if (a === 'send-quote' && !tplForStep(s)) { toast('There is no quote text in the Templates tab yet.'); return; }
+  if (a !== 'accepted' && a !== 'done' && openCompose(j, s)) return;
+  var ask = a === 'accepted' ? 'Mark that ' + (j.name || 'the customer') + ' said yes to the quote?' : 'Mark "' + s + '" done? No text is sent.';
+  if (!window.confirm(ask)) return;
+  save(j, { status: s }, a === 'accepted' ? 'Marked as accepted' : 'Marked done');
+}
+
 function bindJob(j) {
-  document.querySelectorAll('.step, .step-x').forEach(function (b) {
+  // Next step button: does the step's action.
+  if ($('doNext')) $('doNext').addEventListener('click', function () { doAction(j, $('doNext').getAttribute('data-s')); });
+  // Pauses, declines and extra texts.
+  document.querySelectorAll('.step-x').forEach(function (b) {
     b.addEventListener('click', function () {
       var s = b.getAttribute('data-s'), t = b.getAttribute('data-t');
       if (t) { openCompose(j, '', t); return; }
-      var why = blockedReason(j, s);
-      if (why) { toast(why); if (s === quoteStep()) { state.jobTab = 'quote'; renderJob(); } return; }
-      if (kindOf(s) === 'payment') { state.payForm = true; state.compose = null; state.dateForm = ''; state.payMethod = ''; showCard(); return; }
-      if (s === scheduleStep()) { state.dateForm = s; state.compose = null; state.payForm = false; showCard(); return; }
       state.payForm = false; state.dateForm = '';
       if (openCompose(j, s)) return;
       if (kindOf(s) === 'declined' && !window.confirm('Close this request as "' + s + '"? It moves to Declined, where you can restore it.')) return;
+      if (kindOf(s) === 'side' && !window.confirm('Pause this job as "' + s + '"?')) return;
+      save(j, { status: s }, 'Moved to ' + s);
+    });
+  });
+  // Change step: fixes a mistake, sends nothing.
+  if ($('changeStep')) $('changeStep').addEventListener('click', function () { state.pickStep = !state.pickStep; renderJob(); });
+  document.querySelectorAll('.pickstep').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var s = b.getAttribute('data-s');
       if (s === j.status) return;
+      var why = kindOf(s) === 'closed' ? blockedReason(j, s) : '';
+      if (why) { toast(why); return; }
+      if (!window.confirm('Move this job to "' + s + '"? No text is sent.')) return;
+      state.pickStep = false;
       save(j, { status: s }, 'Moved to ' + s);
     });
   });
@@ -917,14 +1052,16 @@ function bindJob(j) {
       }).catch(function (e) { state.busy = false; toast('Not sent: ' + (e.message || e)); });
       return;
     }
-    sendText(j, c.text, move, move ? 'Sent and moved to ' + c.step : 'Text sent');
+    var to = String(j.mobile || '').replace(/\D/g, '').slice(-10);
+    if (!window.confirm('Send this text to ' + (j.name || 'the customer') + ' at (' + to.slice(0, 3) + ') ' + to.slice(3, 6) + '-' + to.slice(6) + '?')) return;
+    sendText(j, c.text, move, move ? 'Sent. Moved to ' + c.step : 'Text sent');
   });
   if ($('cCopy')) $('cCopy').addEventListener('click', function () {
     if (c.free && !c.text.trim()) { toast('Type your reply first'); return; }
     if (c.free && c.close && !window.confirm('Copy this and close the request? It moves to Declined, where you can restore it.')) return;
     copyText(c.text).then(function () {
       if (c.free && c.close) { closeAfter('Copied and closed'); return; }
-      if (move) save(j, move, 'Copied and moved to ' + c.step); else { state.compose = null; toast('Text copied'); renderJob(); }
+      if (move) save(j, move, 'Copied. Moved to ' + c.step); else { state.compose = null; toast('Text copied'); renderJob(); }
     }).catch(function () { toast('Could not copy. Press and hold the text to copy it.'); });
   });
 
@@ -951,7 +1088,14 @@ function bindJob(j) {
     b.addEventListener('click', function () { var p = picksOf(j), i = p.indexOf(b.getAttribute('data-n')); if (i >= 0) p.splice(i, 1); state.picks = p; renderJob(); });
   });
   function quoteChanges() { var p = picksOf(j); return { quoteItems: p, quote: String(quoteTotal(p)) }; }
-  if ($('qSave')) $('qSave').addEventListener('click', function () { var ch = quoteChanges(); state.picks = null; save(j, ch, 'Quote saved'); });
+  if ($('qSave')) $('qSave').addEventListener('click', function () {
+    var ch = quoteChanges(); state.picks = null;
+    // Saving the quote finishes the quote step, if the job hasn't passed it.
+    var qs = stepWith('quote'), flow = flowSteps().map(function (x) { return x.name; });
+    if (qs && flow.indexOf(j.status) < flow.indexOf(qs.name) && kindOf(j.status) !== 'side') ch.status = qs.name;
+    state.jobTab = 'steps';
+    save(j, ch, ch.status ? 'Quote saved. Next: ' + (quoteStep() || 'send it') : 'Quote saved');
+  });
   if ($('qText')) $('qText').addEventListener('click', function () {
     var ch = quoteChanges();
     var jj = {}; for (var k in j) jj[k] = j[k]; jj.quoteItems = ch.quoteItems; jj.quote = ch.quote;

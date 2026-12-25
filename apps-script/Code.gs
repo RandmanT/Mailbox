@@ -48,7 +48,8 @@ function setupJobs() {
   getOrCreate_(ss, JOBS_SHEET, JOB_HEADERS);
   const steps = getOrCreate_(ss, STEPS_SHEET, STEP_HEADERS);
   if (steps.getLastRow() < 2) {
-    steps.getRange(2, 1, DEFAULT_STEPS.length, 2).setValues(DEFAULT_STEPS);
+    steps.getRange(1, 1, 1, 3).setValues([STEP_HEADERS]);
+    steps.getRange(2, 1, DEFAULT_STEPS.length, 3).setValues(DEFAULT_STEPS);
   } else {
     // Replace the first step list with the new one, but only if nobody has edited it.
     const now = steps.getRange(2, 1, steps.getLastRow() - 1, 2).getValues()
@@ -61,6 +62,21 @@ function setupJobs() {
     } else {
       Logger.log('Steps tab was edited, so it was left alone.');
     }
+  }
+  // Redesign: add the Action column and fill blank cells with a best guess.
+  if (String(steps.getRange(1, 3).getValue()).trim() !== 'Action') steps.getRange(1, 3).setValue('Action');
+  if (steps.getLastRow() > 1) {
+    const cells = steps.getRange(2, 1, steps.getLastRow() - 1, 3).getValues();
+    var named = 0;
+    cells.forEach(function (r, i) {
+      if (!String(r[0]).trim()) return;
+      const kind = String(r[1] || 'main').trim().toLowerCase();
+      if (!String(r[2]).trim()) r[2] = guessAction_({ name: String(r[0]).trim(), kind: kind }, named);
+      named++;
+      Logger.log((i + 1) + '. ' + r[0] + ' (' + kind + '): ' + r[2]);
+    });
+    steps.getRange(2, 1, cells.length, 3).setValues(cells);
+    Logger.log('Check the Action column in the Steps tab. Choices: ' + STEP_ACTIONS.join(', ') + '.');
   }
   getOrCreate_(ss, DECLINED_SHEET, DECLINED_HEADERS);
   // Stage 3: add the Quote items column to a Jobs tab made before it existed.
@@ -76,6 +92,18 @@ function setupJobs() {
   if (templates.getLastRow() < 2) {
     templates.getRange(2, 1, DEFAULT_TEMPLATES.length, 4).setValues(DEFAULT_TEMPLATES);
   }
+  // Redesign: a confirmation text for new requests, unless one is already set up.
+  const tpl = readTemplates_(ss), allSteps = readSteps_(ss);
+  const first = allSteps.filter(function (x) { return x.action === 'new'; })[0] || allSteps[0];
+  if (!findTemplate_(tpl, first)) {
+    templates.appendRow(['Confirmation', 'Step', first.name, CONFIRM_TEXT]);
+    Logger.log('Added a Confirmation text in the Templates tab for "' + first.name + '".');
+  }
+  // Redesign: run onNewRequest each time the form is submitted, to send the confirmation text.
+  ScriptApp.getProjectTriggers()
+    .filter(function (t) { return t.getHandlerFunction() === 'onNewRequest'; })
+    .forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('onNewRequest').forSpreadsheet(ss.getId()).onFormSubmit().create();
   const added = syncJobs_(ss);
   Logger.log('Setup done. Requests copied into Jobs: ' + added + '.');
 }
@@ -166,7 +194,7 @@ const JOB_HEADERS = ['Job ID', 'Submitted', 'Name', 'Email', 'Address', 'City', 
   'Paid', 'How paid', 'Tip', 'Paid on'];
 const DECLINED_SHEET = 'Declined jobs';
 const DECLINED_HEADERS = JOB_HEADERS.concat(['Reason', 'Declined on']);
-const STEP_HEADERS = ['Step', 'Kind'];
+const STEP_HEADERS = ['Step', 'Kind', 'Action'];
 const SERVICES_SHEET = 'Services';
 const PAST_SHEET = 'Past jobs';
 const TEMPLATES_SHEET = 'Templates';
@@ -200,19 +228,30 @@ const DEFAULT_TEMPLATES = [
 // like rain, closed = finished (moves to Past), declined = won't happen
 // (moves to the Declined jobs tab). Edit these in the Steps tab.
 const DEFAULT_STEPS = [
-  ['New request', 'main'],
-  ['First contact', 'main'],
-  ['Quote sent', 'main'],
-  ['Quote accepted', 'main'],
-  ['Scheduled', 'main'],
-  ['First coats done', 'main'],
-  ['Job complete, invoice sent', 'main'],
-  ['Payment received', 'payment'],
-  ['Thank you and review request', 'closed'],
-  ['Rain delay', 'side'],
-  ['Unable to repair', 'declined'],
-  ['Out of service area', 'declined']
+  ['New request', 'main', 'new'],
+  ['Inspect mailbox and create quote', 'main', 'quote'],
+  ['Send quote', 'main', 'send-quote'],
+  ['Customer accepted', 'main', 'accepted'],
+  ['Schedule job', 'main', 'schedule'],
+  ['First coats', 'main', 'text'],
+  ['Complete job and send invoice', 'main', 'text'],
+  ['Record payment', 'payment', 'payment'],
+  ['Thank you and review request', 'closed', 'close'],
+  ['Rain delay', 'side', 'text'],
+  ['Unable to repair', 'declined', 'text'],
+  ['Out of service area', 'declined', 'text']
 ];
+// What each step does on the jobs page, from the Steps tab's Action column:
+//   new         the request came in (the confirmation text goes out by itself)
+//   quote       opens the Quote tab to build the quote
+//   send-quote  shows the quote text to check, then sends it
+//   accepted    the customer said yes
+//   schedule    asks for the start date, then shows the scheduled text
+//   text        shows the step's text to check, then sends it
+//   payment     opens the payment form
+//   close       shows the thank-you text and closes the job
+//   done        just marks the step done
+const STEP_ACTIONS = ['new', 'quote', 'send-quote', 'accepted', 'schedule', 'text', 'payment', 'close', 'done'];
 // The first step list, so setupJobs can tell whether the Steps tab was ever edited.
 const OLD_DEFAULT_STEPS = [['New request', 'main'], ['First contact', 'main'], ['Quote sent', 'main'], ['Quote accepted', 'main'],
   ['Scheduled', 'main'], ['First coats done', 'main'], ['Job complete, invoice sent', 'main'],
@@ -325,10 +364,21 @@ function sendText_(id, body, changes) {
   const to = digits_(job[6]);
   if (!to) return { ok: false, error: 'no_phone', message: 'This job has no mobile number.' };
 
+  const sent = sendSms_(ss, to, body);
+  if (!sent.ok) return sent;
+  if (changes) saveJob_(id, changes);
+  return { ok: true };
+}
+
+/** Sends one text through Twilio and logs it in the Texts tab. */
+function sendSms_(ss, to10, body) {
+  const props = PropertiesService.getScriptProperties();
+  const sid = props.getProperty('TWILIO_SID'), token = props.getProperty('TWILIO_TOKEN'), from = props.getProperty('TWILIO_NUMBER');
+  if (!sid || !token || !from) return { ok: false, error: 'not_set_up', message: 'The Twilio settings are missing in Script Properties.' };
   const res = UrlFetchApp.fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Messages.json', {
     method: 'post',
     headers: { Authorization: 'Basic ' + Utilities.base64Encode(sid + ':' + token) },
-    payload: { To: '+1' + to, From: from, Body: body },
+    payload: { To: '+1' + to10, From: from, Body: body },
     muteHttpExceptions: true
   });
   var out = {};
@@ -337,9 +387,75 @@ function sendText_(id, body, changes) {
     return { ok: false, error: 'twilio', message: 'Twilio did not send it' + (out.message ? ': ' + out.message : '.') };
   }
   const texts = ss.getSheetByName(TEXTS_SHEET) || getOrCreate_(ss, TEXTS_SHEET, ['Received', 'Direction', 'From', 'To', 'Message', 'Photos', 'Twilio message ID']);
-  texts.appendRow([new Date(), 'Outgoing', from, '+1' + to, body, '', out.sid || '']);
-  if (changes) saveJob_(id, changes);
+  texts.appendRow([new Date(), 'Outgoing', from, '+1' + to10, body, '', out.sid || '']);
   return { ok: true };
+}
+
+// ---------- confirmation text for new requests ----------
+
+const CONFIRM_TEXT = 'Hi {first}, this is College Dude Mailbox Repair. We got your request for {address} and will text you a quote soon. Reply STOP to opt out.';
+const CONFIRM_NOTE = 'Confirmation text sent';
+
+/** Runs when the website form is submitted: copies the request in and texts the customer a confirmation. */
+function onNewRequest() {
+  const ss = openSheet_();
+  syncJobs_(ss);
+  sendConfirmations_(ss);
+}
+
+function sendConfirmations_(ss) {
+  const props = PropertiesService.getScriptProperties();
+  if (String(props.getProperty('TEXTING_ON') || '').toLowerCase() !== 'yes') return 0;
+  const steps = readSteps_(ss);
+  const first = steps.filter(function (x) { return x.action === 'new'; })[0] || steps[0];
+  const tpl = findTemplate_(readTemplates_(ss), first);
+  if (!tpl) return 0;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return 0;
+  var sent = 0;
+  try {
+    const sheet = ss.getSheetByName(JOBS_SHEET);
+    if (!sheet || sheet.getLastRow() < 2) return 0;
+    const tz = ss.getSpreadsheetTimeZone();
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, JOB_HEADERS.length).getValues();
+    const dayAgo = Date.now() - 86400000;
+    rows.forEach(function (r, i) {
+      // Only new requests from the last day that agreed to texts and haven't had one.
+      if (!r[0] || String(r[9]) !== first.name || String(r[7]) !== 'Yes') return;
+      if (!(r[1] instanceof Date) || r[1].getTime() < dayAgo) return;
+      if (String(r[13] || '').indexOf(CONFIRM_NOTE) >= 0) return;
+      const to = digits_(r[6]);
+      if (!to) return;
+      const body = fillServer_(tpl.text, { name: r[2], address: r[4], city: r[5] });
+      const result = sendSms_(ss, to, body);
+      const note = Utilities.formatDate(new Date(), tz, 'MMM d, yyyy h:mm a') + ': ' +
+        (result.ok ? CONFIRM_NOTE : 'Confirmation text not sent: ' + (result.message || 'error'));
+      sheet.getRange(i + 2, 14).setValue(note + (r[13] ? '\n' + r[13] : ''));
+      if (result.ok) sent++;
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  return sent;
+}
+
+/** The text that goes with a step: by its exact name, a near match, or what the step does. */
+function findTemplate_(templates, step) {
+  if (!step) return null;
+  const norm = function (t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+  const exact = templates.filter(function (t) { return t.step === step.name; })[0];
+  if (exact) return exact;
+  const near = templates.filter(function (t) { return norm(t.step) === norm(step.name) || norm(t.step) === step.action; })[0];
+  if (near) return near;
+  const hints = { 'new': /confirm|got your request|new request/, 'send-quote': /quote/, schedule: /schedul/, close: /thank/ };
+  const re = hints[step.action];
+  return re ? templates.filter(function (t) { return t.kind === 'Step' && (re.test(norm(t.name)) || re.test(norm(t.step))); })[0] || null : null;
+}
+
+function fillServer_(text, job) {
+  const vals = { first: String(job.name || '').trim().split(/\s+/)[0] || 'there', name: String(job.name || ''),
+    address: String(job.address || '') || 'your address', city: String(job.city || '') };
+  return String(text).replace(/\{(first|name|address|city)\}/g, function (m, k) { return vals[k]; });
 }
 
 /** Jobs from before the CRM, imported from the Excel file into the Past jobs tab. */
@@ -538,12 +654,29 @@ function mapFormColumns_(headers) {
 function readSteps_(ss) {
   const sheet = ss.getSheetByName(STEPS_SHEET);
   const rows = sheet && sheet.getLastRow() > 1
-    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues() : DEFAULT_STEPS;
-  const steps = rows.filter(function (r) { return String(r[0]).trim(); }).map(function (r) {
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues() : DEFAULT_STEPS;
+  const steps = rows.filter(function (r) { return String(r[0]).trim(); }).map(function (r, i) {
     const kind = String(r[1] || 'main').trim().toLowerCase();
-    return { name: String(r[0]).trim(), kind: STEP_KINDS.indexOf(kind) >= 0 ? kind : 'main' };
+    const step = { name: String(r[0]).trim(), kind: STEP_KINDS.indexOf(kind) >= 0 ? kind : 'main' };
+    const action = String(r[2] || '').trim().toLowerCase();
+    step.action = STEP_ACTIONS.indexOf(action) >= 0 ? action : guessAction_(step, i);
+    return step;
   });
-  return steps.length ? steps : DEFAULT_STEPS.map(function (r) { return { name: r[0], kind: r[1] }; });
+  return steps.length ? steps : DEFAULT_STEPS.map(function (r) { return { name: r[0], kind: r[1], action: r[2] }; });
+}
+
+/** A best guess at a step's action from its kind and name, for a blank Action cell. */
+function guessAction_(step, index) {
+  const n = step.name.toLowerCase();
+  if (step.kind === 'payment') return 'payment';
+  if (step.kind === 'closed') return 'close';
+  if (step.kind === 'side' || step.kind === 'declined') return 'text';
+  if (index === 0 || /^new\b/.test(n)) return 'new';
+  if (/accept|approv|said yes|agree/.test(n)) return 'accepted';
+  if (/send.*quote|quote.*sent/.test(n)) return 'send-quote';
+  if (/quote|inspect|estimate/.test(n)) return 'quote';
+  if (/schedul/.test(n)) return 'schedule';
+  return 'text';
 }
 
 /** Groups the Texts tab by the customer's 10-digit number. */
