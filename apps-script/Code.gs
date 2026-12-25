@@ -490,7 +490,7 @@ function syncJobs_(ss) {
       if (existing[id]) continue;
       const pick = function (c) { return c < 0 ? '' : String(r[c]).trim(); };
       rows.push([id, r[0], pick(cols.name), pick(cols.email), pick(cols.address), pick(cols.city),
-        pick(cols.mobile), pick(cols.texts) ? 'Yes' : 'No', pick(cols.work), firstStep,
+        pick(cols.mobile), textsOk_(pick(cols.texts)), pick(cols.work), firstStep,
         '', '', '', '', new Date(), '', '', '', '', '']);
     }
     if (rows.length) {
@@ -510,6 +510,11 @@ function findFormSheet_(ss) {
 }
 
 /** Works out which form question is which from the question titles. */
+/** Texts OK is Yes only for a ticked box or an answer that starts with "Yes". */
+function textsOk_(answer) {
+  return /^\s*yes\b/i.test(String(answer || '')) ? 'Yes' : 'No';
+}
+
 function mapFormColumns_(headers) {
   const used = { 0: true };
   const find = function (pattern) {
