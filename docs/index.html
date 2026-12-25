@@ -571,7 +571,7 @@ function renderJob() {
       '<a class="act' + (j.email ? '' : ' off') + '" href="' + esc(j.email ? 'mailto:' + j.email : '#') + '">Email</a>' +
     '</div>' +
     '<div class="sub">Mobile: ' + esc(j.mobile || 'none given') + ' · Texts OK: ' + esc(j.textsOk) + '</div>' +
-    (state.calling && tel ? '<div class="sub" style="font-size:12px">Call rings your phone first, then connects you, showing the business number. <a href="' + esc(tel) + '">Call from my own number instead</a></div>' : '') +
+    (state.calling && tel ? '<div class="sub" style="font-size:12px">Call rings your phone first. Press any key when you answer, and it calls the customer from the business number. <a href="' + esc(tel) + '">Call from my own number instead</a></div>' : '') +
     (j.startDate ? '<div class="sub"><strong>Start date:</strong> ' + esc(longDate(j.startDate)) + '</div>' : '') +
     (j.paid !== '' && j.paid != null ? '<div class="paybox"><strong>Paid ' + esc(money(j.paid)) + '</strong>' + (j.howPaid ? ' by ' + esc(j.howPaid) : '') +
       (j.paidOn ? ' on ' + esc(shortDate(j.paidOn)) : '') + (j.tip ? ', including a ' + esc(money(j.tip)) + ' tip' : '') + '</div>' : '') +
@@ -954,7 +954,7 @@ function callCustomer(j) {
     localStorage.setItem(MYPHONE_KEY, mine);
   }
   var pretty = '(' + mine.slice(0, 3) + ') ' + mine.slice(3, 6) + '-' + mine.slice(6);
-  if (!window.confirm('Twilio will ring your phone at ' + pretty + '. Answer within 15 seconds, and it connects you to ' + (j.name || 'the customer') + ', who sees the business number.')) return;
+  if (!window.confirm('Twilio will ring your phone at ' + pretty + '. Answer it and press any key, and it calls ' + (j.name || 'the customer') + ', who sees the business number.')) return;
   if (state.busy) return; state.busy = true;
   api('callCustomer', { id: j.id, phone: mine }).then(function () {
     state.busy = false; toast('Calling your phone now. Answer it to be connected.');
