@@ -197,7 +197,7 @@ function api(action, extra) {
     .then(function (r) { return r.json(); })
     .then(function (res) {
       if (!res.ok && res.error === 'auth') { localStorage.removeItem(TOKEN_KEY); showPin(''); throw new Error('Please enter the PIN again.'); }
-      if (!res.ok) throw new Error(res.message || res.error || 'Something went wrong');
+      if (!res.ok) { var err = new Error(res.message || res.error || 'Something went wrong'); err.code = res.error; throw err; }
       return res;
     });
 }
@@ -211,7 +211,7 @@ function refreshNow(manual) {
   api('getData').then(function (res) {
     var before = state.jobs.length, payBefore = state.payments.length;
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
     lastLoad = Date.now();
     // Redraw only the lists, so nothing you're typing on a job gets wiped.
     var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -228,7 +228,7 @@ function load(keepView) {
   if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
   api('getData').then(function (res) {
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
     lastLoad = Date.now();
     if (!keepView) { state.openId = null; state.compose = null; state.picks = null; state.payForm = false; state.dateForm = ''; }
     if (state.openId && !state.jobs.some(function (x) { return x.id === state.openId; })) { state.openId = null; state.compose = null; state.payForm = false; }
@@ -567,10 +567,11 @@ function renderJob() {
     '<div style="font-size:15px;font-weight:700">' + esc(j.address) + (j.city ? ', ' + esc(j.city) : '') + '</div>' +
     '<div class="btn3">' +
       '<a class="act hot' + (j.address ? '' : ' off') + '" href="' + esc(mapUrl) + '" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"></path><circle cx="12" cy="9" r="2.5"></circle></svg>Maps</a>' +
-      '<a class="act' + (tel ? '' : ' off') + '" href="' + esc(tel || '#') + '">Call</a>' +
+      (state.calling && tel ? '<button class="act" id="twCall">Call</button>' : '<a class="act' + (tel ? '' : ' off') + '" href="' + esc(tel || '#') + '">Call</a>') +
       '<a class="act' + (j.email ? '' : ' off') + '" href="' + esc(j.email ? 'mailto:' + j.email : '#') + '">Email</a>' +
     '</div>' +
     '<div class="sub">Mobile: ' + esc(j.mobile || 'none given') + ' · Texts OK: ' + esc(j.textsOk) + '</div>' +
+    (state.calling && tel ? '<div class="sub" style="font-size:12px">Call rings your phone first, then connects you, showing the business number. <a href="' + esc(tel) + '">Call from my own number instead</a></div>' : '') +
     (j.startDate ? '<div class="sub"><strong>Start date:</strong> ' + esc(longDate(j.startDate)) + '</div>' : '') +
     (j.paid !== '' && j.paid != null ? '<div class="paybox"><strong>Paid ' + esc(money(j.paid)) + '</strong>' + (j.howPaid ? ' by ' + esc(j.howPaid) : '') +
       (j.paidOn ? ' on ' + esc(shortDate(j.paidOn)) : '') + (j.tip ? ', including a ' + esc(money(j.tip)) + ' tip' : '') + '</div>' : '') +
@@ -943,7 +944,29 @@ function doAction(j, s) {
   save(j, { status: s }, a === 'accepted' ? 'Marked as accepted' : 'Marked done');
 }
 
+var MYPHONE_KEY = 'cdmr_myphone';
+function callCustomer(j) {
+  var mine = localStorage.getItem(MYPHONE_KEY) || '';
+  if (!mine) {
+    mine = window.prompt('Which cell phone should Twilio ring? Enter your number. This phone remembers it.', '') || '';
+    mine = mine.replace(/\D/g, '').slice(-10);
+    if (mine.length !== 10) { if (mine) toast('Enter a 10-digit number'); return; }
+    localStorage.setItem(MYPHONE_KEY, mine);
+  }
+  var pretty = '(' + mine.slice(0, 3) + ') ' + mine.slice(3, 6) + '-' + mine.slice(6);
+  if (!window.confirm('Twilio will ring your phone at ' + pretty + '. Answer within 15 seconds, and it connects you to ' + (j.name || 'the customer') + ', who sees the business number.')) return;
+  if (state.busy) return; state.busy = true;
+  api('callCustomer', { id: j.id, phone: mine }).then(function () {
+    state.busy = false; toast('Calling your phone now. Answer it to be connected.');
+  }).catch(function (e) {
+    state.busy = false;
+    if (e && e.code === 'not_allowed') localStorage.removeItem(MYPHONE_KEY);
+    toast('No call: ' + (e.message || e));
+  });
+}
+
 function bindJob(j) {
+  if ($('twCall')) $('twCall').addEventListener('click', function () { callCustomer(j); });
   // Next step button: does the step's action.
   if ($('doNext')) $('doNext').addEventListener('click', function () { doAction(j, $('doNext').getAttribute('data-s')); });
   // Pauses, declines and extra texts.

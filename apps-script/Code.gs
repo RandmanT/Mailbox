@@ -28,6 +28,8 @@ const LOCK_MINUTES = 15;       // ...before sign-in pauses for this long
 //   TWILIO_SID    your Account SID (starts with AC)
 //   TWILIO_TOKEN  your Auth Token
 //   TWILIO_NUMBER your Twilio number, like +14075551234
+//   CALL_PHONES   the cell numbers the Call button may ring, separated by commas,
+//                 like +14075551234, +13215559876 (click-to-call)
 
 /** Run once from the editor after filling in NEW_PIN. */
 function setPin() {
@@ -126,6 +128,7 @@ function doPost(e) {
     if (req.action === 'restoreJob') { restoreJob_(req.id); return json_({ ok: true }); }
     if (req.action === 'matchPayment') { matchPayment_(String(req.paymentId || ''), String(req.jobId || '')); return json_({ ok: true }); }
     if (req.action === 'ignorePayment') { ignorePayment_(String(req.paymentId || '')); return json_({ ok: true }); }
+    if (req.action === 'callCustomer') return json_(callCustomer_(String(req.id || ''), String(req.phone || '')));
     if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
@@ -289,7 +292,8 @@ function getData_() {
   jobs.sort(function (a, b) { return b.submittedSort - a.submittedSort; });
   const props = PropertiesService.getScriptProperties();
   return { steps: steps, jobs: jobs, services: readServices_(ss), templates: readTemplates_(ss), past: readPast_(ss, tz), declined: readDeclined_(ss, tz), payments: readPayments_(ss, tz),
-    texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes' };
+    texting: String(props.getProperty('TEXTING_ON') || '').toLowerCase() === 'yes',
+    calling: !!(props.getProperty('CALL_PHONES') && props.getProperty('TWILIO_SID') && props.getProperty('TWILIO_TOKEN') && props.getProperty('TWILIO_NUMBER')) };
 }
 
 /** Saves one job's changes. */
@@ -882,4 +886,47 @@ function ignorePayment_(paymentId) {
   const row = sheet ? findPaymentRow_(sheet, paymentId) : -1;
   if (row < 0) throw new Error('That payment was not found. Reload the page.');
   sheet.getRange(row, 9, 1, 3).setValues([['Not a job', '', new Date()]]);
+}
+
+// ---------- click-to-call ----------
+// The Call button asks Twilio to ring your cell first. When you answer,
+// Twilio dials the customer, who sees the business number. Each leg is an
+// outgoing Twilio call. If you don't answer within 15 seconds, Twilio hangs
+// up, so your voicemail never gets connected to the customer.
+
+function callCustomer_(id, phone) {
+  const props = PropertiesService.getScriptProperties();
+  const sid = props.getProperty('TWILIO_SID'), token = props.getProperty('TWILIO_TOKEN'), from = props.getProperty('TWILIO_NUMBER');
+  const allowed = String(props.getProperty('CALL_PHONES') || '').split(',').map(digits_).filter(String);
+  if (!sid || !token || !from || !allowed.length) return { ok: false, error: 'not_set_up', message: 'Calling is not set up in Script Properties.' };
+  const mine = digits_(phone);
+  if (allowed.indexOf(mine) < 0) return { ok: false, error: 'not_allowed', message: 'That number is not in CALL_PHONES in Script Properties.' };
+
+  const ss = openSheet_();
+  const sheet = ss.getSheetByName(JOBS_SHEET);
+  const rows = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), JOB_HEADERS.length).getValues();
+  var row = -1;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === String(id)) { row = i; break; }
+  if (row < 0) return { ok: false, error: 'not_found', message: 'That job was not found.' };
+  const job = rows[row];
+  const to = digits_(job[6]);
+  if (!to) return { ok: false, error: 'no_phone', message: 'This job has no phone number.' };
+
+  const xml = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  const first = String(job[2] || '').trim().split(/\s+/)[0] || 'the customer';
+  const twiml = '<Response><Say>Connecting you to ' + xml(first) + '.</Say>' +
+    '<Dial callerId="' + xml(from) + '" timeout="30"><Number>+1' + to + '</Number></Dial></Response>';
+  const res = UrlFetchApp.fetch('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(sid) + '/Calls.json', {
+    method: 'post',
+    headers: { Authorization: 'Basic ' + Utilities.base64Encode(sid + ':' + token) },
+    payload: { To: '+1' + mine, From: from, Twiml: twiml, Timeout: '15', TimeLimit: '3600' },
+    muteHttpExceptions: true
+  });
+  var out = {};
+  try { out = JSON.parse(res.getContentText()); } catch (e) {}
+  if (res.getResponseCode() >= 300) return { ok: false, error: 'twilio', message: 'Twilio did not place the call' + (out.message ? ': ' + out.message : '.') };
+  const tz = ss.getSpreadsheetTimeZone();
+  sheet.getRange(row + 2, 14).setValue(Utilities.formatDate(new Date(), tz, 'MMM d, yyyy h:mm a') + ': Called from the business number' +
+    (job[13] ? '\n' + job[13] : ''));
+  return { ok: true };
 }
