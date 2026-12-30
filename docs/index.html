@@ -83,8 +83,8 @@
   .pin input { text-align:center; font-size:26px; letter-spacing:8px; }
   .err { color:#B42318; font-size:14px; font-weight:700; min-height:20px; }
 
-  nav { flex:none; background:var(--ink); display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:4px; padding:8px 8px max(10px, env(safe-area-inset-bottom)); }
-  nav button { min-height:48px; font-size:15px; font-weight:700; border-radius:12px; cursor:pointer; border:0; background:transparent; color:#fff; }
+  nav { flex:none; background:var(--ink); display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px; padding:8px 8px max(10px, env(safe-area-inset-bottom)); }
+  nav button { min-height:48px; font-size:14px; font-weight:700; border-radius:12px; cursor:pointer; border:0; background:transparent; color:#fff; }
   nav button[aria-current="page"] { background:var(--amber); color:var(--ink); }
   .toast { position:fixed; left:50%; transform:translateX(-50%); top:76px; background:var(--ink); color:var(--amber); border:2px solid var(--amber); border-radius:999px; padding:8px 16px; font-size:14px; font-weight:700; pointer-events:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.25); display:none; z-index:5; }
   .compose { background:var(--peach); }
@@ -139,6 +139,16 @@
   .methods { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
   .danger { border-color:#B42318; color:#B42318; }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+  label.primary.snap { display:flex; align-items:center; justify-content:center; }
+  .two { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .itemhead, .itemrow { display:grid; grid-template-columns:minmax(0,1fr) 48px 84px 36px; gap:6px; align-items:center; }
+  .itemhead { font-size:12px; font-weight:700; color:var(--muted); }
+  #items { display:flex; flex-direction:column; gap:6px; }
+  .itemrow .field { padding:0 8px; }
+  .itemrow .ghost { min-height:44px; padding:0; }
+  .shotbtn { border:2px solid var(--ink); border-radius:16px; padding:0; background:#fff; overflow:hidden; cursor:zoom-in; }
+  .shot { display:block; width:100%; max-height:200px; object-fit:cover; object-position:top; }
+  .shot.big { max-height:none; object-fit:contain; }
 </style>
 </head>
 <body>
@@ -154,7 +164,7 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbzzMrvUxzdED-D2h9-CHKo2va
 var TOKEN_KEY = 'cdmr_token';
 var APP_NAME = 'College Dude Mailbox';
 
-var state = { past: [], declined: [], payments: [], pastView: 'done', payForm: false, payMethod: '', pastYear: '', pastOpen: '', steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '', dateForm: '', scrollCard: false, otherDesc: '', otherPrice: '' };
+var state = { expenses: [], receipts: [], reading: false, review: null, expYear: '', expOpen: '', zoom: false, past: [], declined: [], payments: [], pastView: 'done', payForm: false, payMethod: '', pastYear: '', pastOpen: '', steps: [], jobs: [], services: [], templates: [], texting: false, tab: 'jobs', openId: null, jobTab: 'steps', search: '', busy: false, compose: null, picks: null, draft: '', dateForm: '', scrollCard: false, otherDesc: '', otherPrice: '' };
 
 // Status colors from the Nov 28 design. Steps you add in the sheet get a color by position.
 var NAMED = { 'new request': '#CFE3FF', 'first contact': '#CFE3FF', 'contacted': '#CFE3FF', 'quote sent': '#FFE58A',
@@ -212,16 +222,17 @@ function refreshNow(manual) {
   refreshing = true;
   var btn = $('refreshBtn'); if (btn) btn.classList.add('spin');
   api('getData').then(function (res) {
-    var before = state.jobs.length, payBefore = state.payments.length;
+    var before = state.jobs.length, payBefore = state.payments.length, rcptBefore = state.receipts.length;
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || []; state.expenses = res.data.expenses || []; state.receipts = res.data.receipts || []; state.reading = !!res.data.reading;
     lastLoad = Date.now();
     // Redraw only the lists, so nothing you're typing on a job gets wiped.
     var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
-    if (!state.openId && !typing) render();
+    if (!state.openId && !state.review && !typing) render();
     if (manual) toast('Up to date');
     else if (state.jobs.length > before) toast((state.jobs.length - before) + ' new request' + (state.jobs.length - before === 1 ? '' : 's'));
     else if (state.payments.length > payBefore) toast('New payment to match');
+    else if (state.receipts.length > rcptBefore) toast('New receipt to check');
   }).catch(function () { if (manual) toast('Could not refresh. Check your connection.'); })
     .then(function () { refreshing = false; var b = $('refreshBtn'); if (b) b.classList.remove('spin'); });
 }
@@ -231,7 +242,7 @@ function load(keepView) {
   if (!localStorage.getItem(TOKEN_KEY)) { showPin(''); return; }
   api('getData').then(function (res) {
     state.steps = res.data.steps; state.jobs = res.data.jobs;
-    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || [];
+    state.services = res.data.services || []; state.templates = res.data.templates || []; state.texting = !!res.data.texting; state.calling = !!res.data.calling; state.past = res.data.past || []; state.declined = res.data.declined || []; state.payments = res.data.payments || []; state.expenses = res.data.expenses || []; state.receipts = res.data.receipts || []; state.reading = !!res.data.reading;
     lastLoad = Date.now();
     if (!keepView) { state.openId = null; state.compose = null; state.picks = null; state.payForm = false; state.dateForm = ''; }
     if (state.openId && !state.jobs.some(function (x) { return x.id === state.openId; })) { state.openId = null; state.compose = null; state.payForm = false; }
@@ -266,7 +277,7 @@ function header(title, sub, back) {
     '<div style="flex:1;min-width:0"><div class="hd-title display">' + esc(title) + '</div><div class="hd-sub">' + esc(sub) + '</div></div>' + refresh;
   if (!back && localStorage.getItem(TOKEN_KEY)) $('refreshBtn').addEventListener('click', function () { refreshNow(true); });
   else if (!back) $('refreshBtn').remove();
-  if (back) $('backBtn').addEventListener('click', function () { state.openId = null; state.compose = null; state.picks = null; state.payForm = false; state.dateForm = ''; render(); });
+  if (back) $('backBtn').addEventListener('click', function () { state.review = null; state.openId = null; state.compose = null; state.picks = null; state.payForm = false; state.dateForm = ''; render(); });
 }
 
 function showPin(msg) {
@@ -299,22 +310,24 @@ function signOut() {
 // ---------- screens ----------
 function render() {
   renderNav();
+  if (state.review) return renderReview();
   if (state.openId) return renderJob();
   if (state.tab === 'past') return renderPast();
+  if (state.tab === 'expenses') return renderExpenses();
   return renderJobs();
 }
 
 function renderNav() {
   var nav = $('nav'); nav.hidden = false;
-  var items = [['jobs', 'Jobs'], ['past', 'Past'], ['out', 'Sign out']];
+  var items = [['jobs', 'Jobs'], ['past', 'Past'], ['expenses', 'Expenses'], ['out', 'Sign out']];
   nav.innerHTML = items.map(function (n) {
-    return '<button data-n="' + n[0] + '"' + (state.tab === n[0] && !state.openId ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
+    return '<button data-n="' + n[0] + '"' + (state.tab === n[0] && !state.openId && !state.review ? ' aria-current="page"' : '') + '>' + n[1] + '</button>';
   }).join('');
   nav.querySelectorAll('button').forEach(function (b) {
     b.addEventListener('click', function () {
       var n = b.getAttribute('data-n');
       if (n === 'out') return signOut();
-      state.tab = n; state.openId = null; state.search = ''; render(); $('app').scrollTop = 0;
+      state.tab = n; state.openId = null; state.review = null; state.search = ''; render(); $('app').scrollTop = 0;
     });
   });
 }
@@ -559,6 +572,212 @@ function bindPast() {
   document.querySelectorAll('.past').forEach(function (b) {
     b.addEventListener('click', function () { var k = b.getAttribute('data-k'); state.pastOpen = state.pastOpen === k ? '' : k; renderPast(); });
   });
+}
+
+// ---------- expenses ----------
+function money2(v) { return '$' + (Number(v) || 0).toFixed(2); }
+function num(v) { var n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
+function todayIso() { return isoFromMs(Date.now()); }
+
+// Receipts in the Expenses tab: rows with the same receipt (or, for old rows, the same day and store) go together.
+function expenseReceipts() {
+  var by = {}, order = [];
+  state.expenses.forEach(function (r, i) {
+    var key = r[6] || (r[0] + '|' + r[1]);
+    if (!by[key]) { by[key] = { key: key, date: r[0], store: r[1], project: r[7], items: [], total: 0 }; order.push(key); }
+    by[key].items.push({ name: r[2], cost: r[3], tax: r[4], total: r[5] });
+    by[key].total += r[5];
+  });
+  return order.map(function (k) { return by[k]; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+}
+
+function renderExpenses() {
+  var recs = expenseReceipts();
+  var years = {};
+  recs.forEach(function (x) { var y = String(x.date).slice(0, 4); if (!/^\d{4}$/.test(y)) return; years[y] = (years[y] || 0) + x.total; });
+  var ys = Object.keys(years).sort().slice(-4);
+  var waiting = state.receipts.length;
+  header('Expenses', waiting ? waiting + ' receipt' + (waiting === 1 ? '' : 's') + ' to check' : recs.length + ' receipts saved', false);
+  var html = '<div class="card"><label class="primary snap" for="snapFile">Snap a receipt</label>' +
+    '<input id="snapFile" class="sr" type="file" accept="image/*">' +
+    '<button class="ghost" id="typeOne">Type one in instead</button>' +
+    (state.reading ? '' : '<div class="warn">Receipt reading isn\'t set up yet, so photos open a blank form to fill in.</div>') + '</div>';
+  if (waiting) {
+    html += '<div class="group"><h2 class="display">Receipts to check<span class="count">' + waiting + '</span></h2>' +
+      state.receipts.map(function (r) {
+        return '<button class="job rcpt" data-r="' + esc(r.id) + '"><span class="row"><span class="name">' + esc(r.store || 'Receipt') + '</span><span style="font-weight:700">' + esc(r.total ? money2(r.total) : '') + '</span></span>' +
+          '<span class="sub">' + esc(r.date ? shortDay(r.date) : 'No date read') + ' · ' + esc(/^Email/.test(r.from) ? 'From email' : r.from === 'Photo' ? 'Photo' : r.from) + (r.project ? ' · ' + esc(r.project) : '') + '</span>' +
+          (r.same.length ? '<span class="nextline">Looks like a copy of one ' + (r.same.some(function (s) { return s.status === 'Saved'; }) ? 'already saved' : 'waiting here') + '</span>' : '') + '</button>';
+      }).join('') + '</div>';
+  }
+  if (ys.length) html += '<div class="years">' + ys.map(function (y) {
+    return '<button class="year" data-y="' + y + '" aria-pressed="' + (state.expYear === y) + '"><div class="label">' + y + '</div><div class="n display" style="font-size:17px">' + esc(money(Math.round(years[y]))) + '</div></button>';
+  }).join('') + '</div><div class="hint">Money spent, tax included. Tap a year to show only that year.</div>';
+  html += '<label for="q" class="sr">Search expenses</label><input id="q" class="search" type="search" placeholder="Search store or item" value="' + esc(state.search) + '">';
+  $('app').innerHTML = html + '<div id="results">' + expenseResults() + '</div>';
+  bindSearch('q', expenseResults, bindExpenseList); bindExpenseList();
+  $('snapFile').addEventListener('change', function () { var f = this.files && this.files[0]; this.value = ''; if (f) readPhoto(f); });
+  $('typeOne').addEventListener('click', function () { openReview({ id: '', from: 'Typed', store: '', date: todayIso(), project: '', items: [{ name: '', qty: 1, cost: '' }], tax: '', total: '', note: '', same: [] }); });
+  document.querySelectorAll('.rcpt').forEach(function (b) {
+    b.addEventListener('click', function () { var r = state.receipts.filter(function (x) { return x.id === b.getAttribute('data-r'); })[0]; if (r) openReview(r); });
+  });
+  document.querySelectorAll('.year').forEach(function (b) {
+    b.addEventListener('click', function () { var y = b.getAttribute('data-y'); state.expYear = state.expYear === y ? '' : y; renderExpenses(); });
+  });
+}
+function expenseResults() {
+  var q = state.search.toLowerCase();
+  var list = expenseReceipts().filter(function (x) {
+    if (state.expYear && String(x.date).slice(0, 4) !== state.expYear) return false;
+    return !q || (x.store + ' ' + x.project + ' ' + x.items.map(function (i) { return i.name; }).join(' ')).toLowerCase().indexOf(q) >= 0;
+  });
+  if (!list.length) return '<div class="empty">' + (state.expenses.length ? 'No expenses match.' : 'No expenses saved yet.') + '</div>';
+  var more = list.length > 60 ? list.length - 60 : 0;
+  return '<div class="group">' + list.slice(0, 60).map(function (x) {
+    var open = state.expOpen === x.key;
+    return '<button class="past exp" data-k="' + esc(x.key) + '"><span class="row"><span class="name">' + esc(x.store || 'Store') + '</span><span style="font-weight:700">' + esc(money2(x.total)) + '</span></span>' +
+      '<span class="sub">' + esc(shortDay(x.date)) + ' · ' + x.items.length + ' item' + (x.items.length === 1 ? '' : 's') + (x.project ? ' · ' + esc(x.project) : '') + '</span>' +
+      (open ? '<span class="more">' + x.items.map(function (i) { return esc(i.name) + '  ' + esc(money2(i.cost)); }).join('\n') + '</span>' : '') + '</button>';
+  }).join('') + '</div>' + (more ? '<div class="hint">' + more + ' older receipts not shown. Search or pick a year to find them.</div>' : '');
+}
+function bindExpenseList() {
+  document.querySelectorAll('.exp').forEach(function (b) {
+    b.addEventListener('click', function () { var k = b.getAttribute('data-k'); state.expOpen = state.expOpen === k ? '' : k; $('results').innerHTML = expenseResults(); bindExpenseList(); });
+  });
+}
+
+// Shrinks the photo on the phone first, so it sends quickly.
+function shrinkPhoto(file) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      var max = 1800, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('That photo could not be opened.')); };
+    img.src = url;
+  });
+}
+function readPhoto(file) {
+  if (state.busy) return;
+  state.busy = true;
+  header('Reading receipt', 'This takes a few seconds', false);
+  $('app').innerHTML = '<div class="card" style="align-items:center;text-align:center"><div class="display" style="font-size:20px">Reading the receipt...</div><div class="sub">Keep this screen open.</div></div>';
+  var shot = '';
+  shrinkPhoto(file).then(function (dataUrl) {
+    shot = dataUrl;
+    return api('readReceipt', { photo: dataUrl.split(',')[1], mime: 'image/jpeg' });
+  }).then(function (res) {
+    state.busy = false;
+    var r = res.receipt;
+    if (!r.items.length) r.items = [{ name: '', qty: 1, cost: '' }];
+    r.shot = shot;
+    openReview(r);
+  }).catch(function (e) {
+    state.busy = false; toast('Not read: ' + (e.message || e)); render();
+  });
+}
+
+function openReview(r) {
+  var copy = JSON.parse(JSON.stringify(r));
+  copy.shot = r.shot || '';
+  copy.items = (copy.items || []).map(function (i) { return { name: i.name || '', qty: i.qty || 1, cost: i.cost === '' ? '' : Number(i.cost || 0).toFixed(2) }; });
+  copy.tax = copy.tax === '' ? '' : Number(copy.tax || 0).toFixed(2);
+  copy.total = copy.total === '' ? '' : Number(copy.total || 0).toFixed(2);
+  state.review = copy; state.zoom = false; render(); $('app').scrollTop = 0;
+}
+
+function reviewSums() {
+  var r = state.review;
+  var items = r.items.reduce(function (s, i) { return s + num(i.cost); }, 0);
+  return { items: items, sum: items + num(r.tax), total: num(r.total) };
+}
+function checkLine() {
+  var s = reviewSums();
+  var line = 'Items ' + money2(s.items) + ' + tax ' + money2(num(state.review.tax)) + ' = <b>' + money2(s.sum) + '</b>';
+  if (s.total && Math.abs(s.total - s.sum) > 0.02) return '<div class="warn">' + line + '. The receipt total is ' + money2(s.total) + ', so an item or the tax is off.</div>';
+  return '<div class="said">' + line + (s.total ? '. Matches the receipt total.' : '') + '</div>';
+}
+function itemRow(it, i) {
+  return '<div class="itemrow"><label class="sr" for="in' + i + '">Item ' + (i + 1) + '</label><input id="in' + i + '" class="field iname" data-i="' + i + '" value="' + esc(it.name) + '" placeholder="Item">' +
+    '<label class="sr" for="iq' + i + '">How many</label><input id="iq' + i + '" class="field iqty" data-i="' + i + '" inputmode="numeric" value="' + esc(it.qty) + '" aria-label="How many">' +
+    '<label class="sr" for="ic' + i + '">Amount</label><input id="ic' + i + '" class="field icost" data-i="' + i + '" inputmode="decimal" value="' + esc(it.cost) + '" placeholder="0.00">' +
+    '<button class="ghost idel" data-i="' + i + '" aria-label="Remove item">✕</button></div>';
+}
+function renderReview() {
+  var r = state.review;
+  header(r.id ? 'Check receipt' : 'Type a receipt', /^Email/.test(r.from) ? 'From a store email' : r.from === 'Photo' ? 'From your photo' : 'Typed in', true);
+  var html = '';
+  if (r.note) html += '<div class="warn">' + esc(r.note) + '</div>';
+  if (r.same && r.same.length) {
+    var saved = r.same.filter(function (s) { return s.status === 'Saved'; });
+    html += '<div class="warn">' + (saved.length
+      ? 'This looks like a receipt already saved: ' + esc(saved[0].store) + ', ' + esc(shortDay(saved[0].date)) + ', ' + esc(money2(saved[0].total)) + '. If it\'s the same purchase, set this one aside.'
+      : 'The same purchase is waiting here as another receipt (' + esc(/^Email/.test(r.same[0].from) ? 'from email' : 'a photo') + '). Saving this one sets that copy aside.') + '</div>';
+  }
+  if (r.shot) html += '<button class="shotbtn" id="shotBtn" aria-label="' + (state.zoom ? 'Make the photo smaller' : 'Make the photo bigger') + '"><img src="' + r.shot + '" alt="Receipt photo" class="shot' + (state.zoom ? ' big' : '') + '"></button>';
+  html += '<div class="card">' +
+    '<div class="two"><div><div class="label"><label for="rStore">Store</label></div><input id="rStore" class="field" value="' + esc(r.store) + '" placeholder="Home Depot"></div>' +
+    '<div><div class="label"><label for="rDate">Date</label></div><input id="rDate" class="field" type="date" value="' + esc(r.date) + '"></div></div>' +
+    '<div><div class="label"><label for="rProject">Project on the receipt (optional)</label></div><input id="rProject" class="field" value="' + esc(r.project) + '"></div>' +
+    '<div class="itemhead"><span>Item</span><span>Qty</span><span>Amount</span><span></span></div>' +
+    '<div id="items">' + r.items.map(itemRow).join('') + '</div>' +
+    '<button class="pill" id="addItem">Add an item</button>' +
+    '<div class="two"><div><div class="label"><label for="rTax">Tax</label></div><input id="rTax" class="field" inputmode="decimal" value="' + esc(r.tax) + '" placeholder="0.00"></div>' +
+    '<div><div class="label"><label for="rTotal">Receipt total</label></div><input id="rTotal" class="field" inputmode="decimal" value="' + esc(r.total) + '" placeholder="0.00"></div></div>' +
+    '<div id="checkLine">' + checkLine() + '</div>' +
+    '<div class="hint">Amount is the line total before tax. Two of the same thing save as two rows, like your old sheet.</div>' +
+    '<button class="primary" id="saveRcpt">Save to Expenses</button>' +
+    (r.id ? '<button class="pill" id="skipRcpt">' + (/^Email/.test(r.from) ? 'Not a business purchase' : 'Don\'t save this one') + '</button>' + (r.same && r.same.length ? '<button class="pill" id="dupRcpt">It\'s a copy, set it aside</button>' : '') : '') +
+    '</div>';
+  $('app').innerHTML = html;
+  bindReview();
+}
+function bindReview() {
+  var r = state.review;
+  function sync() { r.store = $('rStore').value; r.date = $('rDate').value; r.project = $('rProject').value; r.tax = $('rTax').value; r.total = $('rTotal').value; $('checkLine').innerHTML = checkLine(); }
+  ['rStore', 'rDate', 'rProject', 'rTax', 'rTotal'].forEach(function (id) { $(id).addEventListener('input', sync); });
+  function bindItems() {
+    document.querySelectorAll('.iname').forEach(function (el) { el.addEventListener('input', function () { r.items[+el.getAttribute('data-i')].name = el.value; }); });
+    document.querySelectorAll('.iqty').forEach(function (el) { el.addEventListener('input', function () { r.items[+el.getAttribute('data-i')].qty = el.value; }); });
+    document.querySelectorAll('.icost').forEach(function (el) { el.addEventListener('input', function () { r.items[+el.getAttribute('data-i')].cost = el.value; $('checkLine').innerHTML = checkLine(); }); });
+    document.querySelectorAll('.idel').forEach(function (el) {
+      el.addEventListener('click', function () { r.items.splice(+el.getAttribute('data-i'), 1); if (!r.items.length) r.items.push({ name: '', qty: 1, cost: '' }); redrawItems(); });
+    });
+  }
+  function redrawItems() { $('items').innerHTML = r.items.map(itemRow).join(''); bindItems(); $('checkLine').innerHTML = checkLine(); }
+  bindItems();
+  $('addItem').addEventListener('click', function () { r.items.push({ name: '', qty: 1, cost: '' }); redrawItems(); var last = $('in' + (r.items.length - 1)); if (last) last.focus(); });
+  if ($('shotBtn')) $('shotBtn').addEventListener('click', function () { state.zoom = !state.zoom; renderReview(); });
+  $('saveRcpt').addEventListener('click', function () {
+    if (state.busy) return;
+    var items = r.items.filter(function (i) { return String(i.name).trim() || String(i.cost).trim(); });
+    if (!String(r.store).trim()) return toast('Fill in the store');
+    if (!r.date) return toast('Fill in the date');
+    if (!items.length) return toast('Add at least one item');
+    if (items.some(function (i) { return !String(i.name).trim(); })) return toast('Every item needs a name');
+    var s = reviewSums();
+    if (s.total && Math.abs(s.total - s.sum) > 0.02 && !confirm('The items and tax come to ' + money2(s.sum) + ', but the receipt total is ' + money2(s.total) + '. Save anyway?')) return;
+    state.busy = true; $('saveRcpt').disabled = true;
+    api('saveReceipt', { id: r.id, receipt: { store: r.store, date: r.date, project: r.project, tax: r.tax,
+      items: items.map(function (i) { return { name: i.name, qty: Number(i.qty) > 0 ? Number(i.qty) : 1, cost: i.cost }; }) } })
+      .then(function (res) {
+        state.busy = false; state.review = null;
+        toast('Saved ' + res.rows + ' row' + (res.rows === 1 ? '' : 's') + (res.setAside ? ', copy set aside' : ''));
+        load(true);
+      }).catch(function (e) { state.busy = false; $('saveRcpt').disabled = false; toast('Not saved: ' + (e.message || e)); });
+  });
+  function skip(reason, msg) {
+    if (state.busy) return;
+    state.busy = true;
+    api('skipReceipt', { id: r.id, reason: reason }).then(function () { state.busy = false; state.review = null; toast(msg); load(true); })
+      .catch(function (e) { state.busy = false; toast('Not changed: ' + (e.message || e)); });
+  }
+  if ($('skipRcpt')) $('skipRcpt').addEventListener('click', function () { skip('Not a business purchase', 'Set aside, not saved'); });
+  if ($('dupRcpt')) $('dupRcpt').addEventListener('click', function () { skip('Copy of ' + r.same[0].id, 'Copy set aside'); });
 }
 
 function renderJob() {
