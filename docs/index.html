@@ -607,7 +607,7 @@ function renderExpenses() {
       state.receipts.map(function (r) {
         return '<button class="job rcpt" data-r="' + esc(r.id) + '"><span class="row"><span class="name">' + esc(r.store || 'Receipt') + '</span><span style="font-weight:700">' + esc(r.total ? money2(r.total) : '') + '</span></span>' +
           '<span class="sub">' + esc(r.date ? shortDay(r.date) : 'No date read') + ' · ' + esc(/^Email/.test(r.from) ? 'From email' : r.from === 'Photo' ? 'Photo' : r.from) + (r.project ? ' · ' + esc(r.project) : '') + '</span>' +
-          (r.same.length ? '<span class="nextline">Looks like a copy of one ' + (r.same.some(function (s) { return s.status === 'Saved'; }) ? 'already saved' : 'waiting here') + '</span>' : '') + '</button>';
+          (r.same.length ? '<span class="nextline">Looks like a copy of one ' + (r.same.some(function (s) { return s.status !== 'To check'; }) ? 'already saved' : 'waiting here') + '</span>' : '') + '</button>';
       }).join('') + '</div>';
   }
   if (ys.length) html += '<div class="years">' + ys.map(function (y) {
@@ -713,7 +713,7 @@ function renderReview() {
   var html = '';
   if (r.note) html += '<div class="warn">' + esc(r.note) + '</div>';
   if (r.same && r.same.length) {
-    var saved = r.same.filter(function (s) { return s.status === 'Saved'; });
+    var saved = r.same.filter(function (s) { return s.status !== 'To check'; });
     html += '<div class="warn">' + (saved.length
       ? 'This looks like a receipt already saved: ' + esc(saved[0].store) + ', ' + esc(shortDay(saved[0].date)) + ', ' + esc(money2(saved[0].total)) + '. If it\'s the same purchase, set this one aside.'
       : 'The same purchase is waiting here as another receipt (' + esc(/^Email/.test(r.same[0].from) ? 'from email' : 'a photo') + '). Saving this one sets that copy aside.') + '</div>';
@@ -777,7 +777,7 @@ function bindReview() {
       .catch(function (e) { state.busy = false; toast('Not changed: ' + (e.message || e)); });
   }
   if ($('skipRcpt')) $('skipRcpt').addEventListener('click', function () { skip('Not a business purchase', 'Set aside, not saved'); });
-  if ($('dupRcpt')) $('dupRcpt').addEventListener('click', function () { skip('Copy of ' + r.same[0].id, 'Copy set aside'); });
+  if ($('dupRcpt')) $('dupRcpt').addEventListener('click', function () { skip('Copy of ' + (r.same[0].id || 'a purchase in the Expenses tab'), 'Copy set aside'); });
 }
 
 function renderJob() {

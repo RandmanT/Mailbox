@@ -1234,6 +1234,30 @@ function findSameReceipts_(rows, tz, store, iso, total, exceptId) {
   });
 }
 
+/** Purchases already in the Expenses tab without a receipt (like rows pasted from the old sheet), grouped by day and store. */
+function oldExpenseGroups_(ss, tz) {
+  const sheet = ss.getSheetByName(EXPENSES_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const by = {};
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, 7).getValues().forEach(function (r) {
+    if (!r[0] || String(r[6] || '').trim()) return;
+    const iso = fmtDate_(r[0], tz, 'yyyy-MM-dd');
+    const key = iso + '|' + storeKey_(r[1]);
+    by[key] = by[key] || { iso: iso, store: String(r[1] || ''), total: 0 };
+    by[key].total += Number(r[5]) || (Number(r[3]) || 0) + (Number(r[4]) || 0);
+  });
+  return Object.keys(by).map(function (k) { return by[k]; });
+}
+
+/** Old Expenses-tab purchases that look like this one: same store, total within a few cents, date within 3 days. */
+function findSameOld_(groups, store, iso, total) {
+  if (!(total > 0) || !iso) return [];
+  const key = storeKey_(store), day = isoToDate_(iso).getTime();
+  return groups.filter(function (g) {
+    return Math.abs(g.total - total) < 0.06 && Math.abs(isoToDate_(g.iso).getTime() - day) <= 3.5 * 86400000 && (!key || storeKey_(g.store) === key);
+  }).map(function (g) { return { id: '', status: 'In Expenses', from: 'Expenses tab', store: g.store, date: g.iso, total: Math.round(g.total * 100) / 100 }; });
+}
+
 function receiptRows_(sheet) {
   return sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, RECEIPT_HEADERS.length).getValues() : [];
 }
@@ -1264,7 +1288,8 @@ function readReceiptPhoto_(data, mime) {
     const sheet = getOrCreate_(ss, RECEIPTS_SHEET, RECEIPT_HEADERS);
     sheet.appendRow([id, new Date(), 'Photo', reading.store, reading.date ? isoToDate_(reading.date) : '', reading.total || '',
       reading.project, 'To check', JSON.stringify(reading), file.getUrl(), '', note]);
-    const same = findSameReceipts_(receiptRows_(sheet), tz, reading.store, reading.date, reading.total, id);
+    const same = findSameReceipts_(receiptRows_(sheet), tz, reading.store, reading.date, reading.total, id)
+      .concat(findSameOld_(oldExpenseGroups_(ss, tz), reading.store, reading.date, reading.total));
     return { ok: true, receipt: receiptOut_(id, 'Photo', reading, note, same, new Date(), tz) };
   } finally {
     lock.releaseLock();
@@ -1373,6 +1398,7 @@ function readReceiptsToCheck_(ss, tz) {
   const sheet = ss.getSheetByName(RECEIPTS_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const rows = receiptRows_(sheet);
+  const old = oldExpenseGroups_(ss, tz);
   return rows.filter(function (r) { return r[0] && String(r[7]) === 'To check'; }).map(function (r) {
     var reading = {};
     try { reading = JSON.parse(String(r[8] || '{}')); } catch (e) { reading = {}; }
@@ -1380,7 +1406,8 @@ function readReceiptsToCheck_(ss, tz) {
     reading.store = String(r[3] || reading.store); reading.project = String(r[6] || reading.project);
     const iso = fmtDate_(r[4], tz, 'yyyy-MM-dd') || reading.date;
     reading.date = iso;
-    const same = findSameReceipts_(rows, tz, reading.store, iso, Number(r[5]) || reading.total, r[0]);
+    const same = findSameReceipts_(rows, tz, reading.store, iso, Number(r[5]) || reading.total, r[0])
+      .concat(findSameOld_(old, reading.store, iso, Number(r[5]) || reading.total));
     return receiptOut_(String(r[0]), String(r[2]), reading, String(r[11] || ''), same, r[1], tz);
   }).reverse();
 }
@@ -1435,10 +1462,15 @@ function checkReceiptEmails_(days) {
   for (var i = 0; i < found.length && added < RECEIPT_EMAILS_PER_RUN; i++) {
     const m = found[i].m;
     const parts = [{ text: receiptPrompt_(ss, true) }, { text: 'Subject: ' + m.getSubject() + '\n\n' + String(m.getPlainBody() || '').slice(0, 30000) }];
+    const seen = {};
     m.getAttachments({ includeInlineImages: false }).forEach(function (a) {
       const type = String(a.getContentType() || '').toLowerCase();
       if ((type === 'application/pdf' || /^image\/(jpeg|png|webp)$/.test(type)) && a.getSize() < 6000000 && parts.length < 5) {
-        parts.push({ inline_data: { mime_type: type, data: Utilities.base64Encode(a.getBytes()) } });
+        const data = Utilities.base64Encode(a.getBytes());
+        // The same file attached twice is sent once, so its items aren't read twice.
+        if (seen[data]) return;
+        seen[data] = true;
+        parts.push({ inline_data: { mime_type: type, data: data } });
       }
     });
     var reading, note = '', status = 'To check';
