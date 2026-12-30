@@ -607,6 +607,7 @@ function renderExpenses() {
       state.receipts.map(function (r) {
         return '<button class="job rcpt" data-r="' + esc(r.id) + '"><span class="row"><span class="name">' + esc(r.store || 'Receipt') + '</span><span style="font-weight:700">' + esc(r.total ? money2(r.total) : '') + '</span></span>' +
           '<span class="sub">' + esc(r.date ? shortDay(r.date) : 'No date read') + ' · ' + esc(/^Email/.test(r.from) ? 'From email' : r.from === 'Photo' ? 'Photo' : r.from) + (r.project ? ' · ' + esc(r.project) : '') + '</span>' +
+          (/^Could not read/.test(r.note) ? '<span class="nextline" style="color:#B42318">Gemini couldn\'t read this one. Tap to try again.</span>' : '') +
           (r.same.length ? '<span class="nextline">Looks like a copy of one ' + (r.same.some(function (s) { return s.status !== 'To check'; }) ? 'already saved' : 'waiting here') + '</span>' : '') + '</button>';
       }).join('') + '</div>';
   }
@@ -711,7 +712,9 @@ function renderReview() {
   var r = state.review;
   header(r.id ? 'Check receipt' : 'Type a receipt', /^Email/.test(r.from) ? 'From a store email' : r.from === 'Photo' ? 'From your photo' : 'Typed in', true);
   var html = '';
-  if (r.note) html += '<div class="warn">' + esc(r.note) + '</div>';
+  var unread = /^Could not read/.test(r.note || '') && r.id && r.from !== 'Typed';
+  if (unread) html += '<div class="warn">Gemini couldn\'t read this receipt, most likely because Google was busy. Nothing is lost: tap Read it again, or type it in below.<button class="primary" id="rereadRcpt" style="margin-top:8px">Read it again</button></div>';
+  else if (r.note) html += '<div class="warn">' + esc(r.note) + '</div>';
   if (r.same && r.same.length) {
     var saved = r.same.filter(function (s) { return s.status !== 'To check'; });
     html += '<div class="warn">' + (saved.length
@@ -731,6 +734,7 @@ function renderReview() {
     '<div id="checkLine">' + checkLine() + '</div>' +
     '<div class="hint">Amount is the line total before tax. Two of the same thing save as two rows, like your old sheet.</div>' +
     '<button class="primary" id="saveRcpt">Save to Expenses</button>' +
+    (r.id && r.from !== 'Typed' && !unread ? '<button class="pill" id="rereadRcpt">Read it again</button>' : '') +
     (r.id ? '<button class="pill" id="skipRcpt">' + (/^Email/.test(r.from) ? 'Not a business purchase' : 'Don\'t save this one') + '</button>' + (r.same && r.same.length ? '<button class="pill" id="dupRcpt">It\'s a copy, set it aside</button>' : '') : '') +
     '</div>';
   $('app').innerHTML = html;
@@ -776,6 +780,17 @@ function bindReview() {
     api('skipReceipt', { id: r.id, reason: reason }).then(function () { state.busy = false; state.review = null; toast(msg); load(true); })
       .catch(function (e) { state.busy = false; toast('Not changed: ' + (e.message || e)); });
   }
+  if ($('rereadRcpt')) $('rereadRcpt').addEventListener('click', function () {
+    if (state.busy) return;
+    state.busy = true; var b = $('rereadRcpt'); b.disabled = true; b.textContent = 'Reading it again...';
+    api('rereadReceipt', { id: r.id }).then(function (res) {
+      state.busy = false;
+      var nr = res.receipt; nr.shot = r.shot;
+      if (!nr.items.length) nr.items = [{ name: '', qty: 1, cost: '' }];
+      openReview(nr); toast('Read again');
+      refreshNow(false);
+    }).catch(function (e) { state.busy = false; b.disabled = false; b.textContent = 'Read it again'; toast(e.message || String(e)); });
+  });
   if ($('skipRcpt')) $('skipRcpt').addEventListener('click', function () { skip('Not a business purchase', 'Set aside, not saved'); });
   if ($('dupRcpt')) $('dupRcpt').addEventListener('click', function () { skip('Copy of ' + (r.same[0].id || 'a purchase in the Expenses tab'), 'Copy set aside'); });
 }

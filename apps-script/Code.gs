@@ -136,6 +136,7 @@ function doPost(e) {
     if (req.action === 'sendText') return json_(sendText_(req.id, String(req.body || ''), req.changes || null));
     if (req.action === 'readReceipt') return json_(readReceiptPhoto_(req.photo, req.mime));
     if (req.action === 'saveReceipt') return json_(saveReceipt_(String(req.id || ''), req.receipt || {}));
+    if (req.action === 'rereadReceipt') return json_(rereadReceipt_(String(req.id || '')));
     if (req.action === 'skipReceipt') return json_(skipReceipt_(String(req.id || ''), String(req.reason || '')));
     if (req.action === 'logout') { PropertiesService.getScriptProperties().deleteProperty('TOKEN_' + req.token); return json_({ ok: true }); }
     return json_({ ok: false, error: 'bad_request' });
@@ -1142,6 +1143,8 @@ function gemini_(parts, schema) {
     if (code === 400 && useSchema) { useSchema = false; i--; continue; }
     // Busy, over the free limit, or the model name is gone: try the next model.
     if (code !== 429 && code !== 503 && code !== 500 && code !== 404) break;
+    // Busy for a moment: wait a little before the next model.
+    if (code === 503 || code === 500) Utilities.sleep(3000);
   }
   throw new Error(lastErr || 'Gemini could not read it.');
 }
@@ -1199,9 +1202,11 @@ function cleanReading_(r) {
   r = r || {};
   const num = function (v) { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? Math.round(n * 100) / 100 : 0; };
   const items = (Array.isArray(r.items) ? r.items : []).map(function (it) {
-    const q = Number(it && it.quantity);
-    return { name: String(it && it.name || '').trim().slice(0, 80), text: String(it && it.receiptText || '').trim().slice(0, 120),
-      qty: q > 0 && q < 1000 ? Math.round(q * 100) / 100 : 1, cost: num(it && it.amount) };
+    it = it || {};
+    // Gemini says quantity, amount and receiptText; a reading saved in the Receipts tab says qty, cost and text.
+    const q = Number(it.quantity != null ? it.quantity : it.qty);
+    return { name: String(it.name || '').trim().slice(0, 80), text: String(it.receiptText || it.text || '').trim().slice(0, 120),
+      qty: q > 0 && q < 1000 ? Math.round(q * 100) / 100 : 1, cost: num(it.amount != null ? it.amount : it.cost) };
   }).filter(function (it) { return it.name || it.cost; }).slice(0, 60);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || '').trim()) ? String(r.date).trim() : '';
   return { isReceipt: r.isReceipt !== false, store: String(r.store || '').trim().slice(0, 60), date: date,
@@ -1424,6 +1429,71 @@ function readExpenses_(ss, tz) {
     });
 }
 
+/** What Gemini is sent for one email: its text and its PDF or picture files. */
+function emailParts_(ss, m) {
+  const parts = [{ text: receiptPrompt_(ss, true) }, { text: 'Subject: ' + m.getSubject() + '\n\n' + String(m.getPlainBody() || '').slice(0, 30000) }];
+  const seen = {};
+  m.getAttachments({ includeInlineImages: false }).forEach(function (a) {
+    const type = String(a.getContentType() || '').toLowerCase();
+    if ((type === 'application/pdf' || /^image\/(jpeg|png|webp)$/.test(type)) && a.getSize() < 6000000 && parts.length < 5) {
+      const data = Utilities.base64Encode(a.getBytes());
+      // The same file attached twice is sent once, so its items aren't read twice.
+      if (seen[data]) return;
+      seen[data] = true;
+      parts.push({ inline_data: { mime_type: type, data: data } });
+    }
+  });
+  return parts;
+}
+
+/** Reads a waiting receipt again (its photo or its email), for when Gemini was busy or got it wrong. */
+function rereadReceipt_(id) {
+  const ss = openSheet_();
+  const tz = ss.getSpreadsheetTimeZone();
+  const sheet = getOrCreate_(ss, RECEIPTS_SHEET, RECEIPT_HEADERS);
+  var rows = receiptRows_(sheet), at = -1;
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][0]) === String(id)) { at = i; break; }
+  if (at < 0) return { ok: false, error: 'not_found', message: 'That receipt was not found. Reload and try again.' };
+  const row = rows[at];
+  if (String(row[7]) === 'Saved') return { ok: false, error: 'already', message: 'This receipt is already saved.' };
+  var parts;
+  if (row[10]) {
+    var m = null;
+    try { m = GmailApp.getMessageById(String(row[10])); } catch (e) { m = null; }
+    if (!m) return { ok: false, error: 'gone', message: 'The email for this receipt is gone, so type it in.' };
+    parts = emailParts_(ss, m);
+  } else {
+    const fileId = (/\/d\/([A-Za-z0-9_-]+)/.exec(String(row[9])) || /[?&]id=([A-Za-z0-9_-]+)/.exec(String(row[9])) || [])[1];
+    if (!fileId) return { ok: false, error: 'gone', message: 'There is no photo saved for this receipt, so take it again or type it in.' };
+    var blob;
+    try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (e) { return { ok: false, error: 'gone', message: 'The photo for this receipt is gone from Drive, so take it again.' }; }
+    parts = [{ text: receiptPrompt_(ss, false) }, { inline_data: { mime_type: blob.getContentType() || 'image/jpeg', data: Utilities.base64Encode(blob.getBytes()) } }];
+  }
+  var reading, note = '';
+  try {
+    reading = cleanReading_(gemini_(parts, RECEIPT_SCHEMA));
+    if (!reading.isReceipt) note = 'This does not look like a receipt.';
+  } catch (e) {
+    return { ok: false, error: 'busy', message: 'Gemini still could not read it (' + String(e.message || e).slice(0, 120) + '). Try again in a few minutes.' };
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    rows = receiptRows_(sheet);
+    at = -1;
+    for (var j = 0; j < rows.length; j++) if (String(rows[j][0]) === String(id)) { at = j; break; }
+    if (at < 0) return { ok: false, error: 'not_found', message: 'That receipt was not found. Reload and try again.' };
+    sheet.getRange(at + 2, 4, 1, 4).setValues([[reading.store, reading.date ? isoToDate_(reading.date) : '', reading.total || '', reading.project]]);
+    sheet.getRange(at + 2, 8, 1, 2).setValues([['To check', JSON.stringify(reading)]]);
+    sheet.getRange(at + 2, 12).setValue(note);
+    const same = findSameReceipts_(receiptRows_(sheet), tz, reading.store, reading.date, reading.total, id)
+      .concat(findSameOld_(oldExpenseGroups_(ss, tz), reading.store, reading.date, reading.total));
+    return { ok: true, receipt: receiptOut_(id, String(rows[at][2]), reading, note, same, rows[at][1], tz) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /** Reads new store receipt emails into the Receipts tab to be checked. Runs with the 15-minute timer. */
 function checkReceiptEmails_(days) {
   const props = PropertiesService.getScriptProperties();
@@ -1461,23 +1531,12 @@ function checkReceiptEmails_(days) {
   var added = 0;
   for (var i = 0; i < found.length && added < RECEIPT_EMAILS_PER_RUN; i++) {
     const m = found[i].m;
-    const parts = [{ text: receiptPrompt_(ss, true) }, { text: 'Subject: ' + m.getSubject() + '\n\n' + String(m.getPlainBody() || '').slice(0, 30000) }];
-    const seen = {};
-    m.getAttachments({ includeInlineImages: false }).forEach(function (a) {
-      const type = String(a.getContentType() || '').toLowerCase();
-      if ((type === 'application/pdf' || /^image\/(jpeg|png|webp)$/.test(type)) && a.getSize() < 6000000 && parts.length < 5) {
-        const data = Utilities.base64Encode(a.getBytes());
-        // The same file attached twice is sent once, so its items aren't read twice.
-        if (seen[data]) return;
-        seen[data] = true;
-        parts.push({ inline_data: { mime_type: type, data: data } });
-      }
-    });
     var reading, note = '', status = 'To check';
     try {
-      reading = cleanReading_(gemini_(parts, RECEIPT_SCHEMA));
+      reading = cleanReading_(gemini_(emailParts_(ss, m), RECEIPT_SCHEMA));
     } catch (e) {
-      if (/\b429\b/.test(String(e.message))) break; // over the free limit for now: try again next time
+      // Over the free limit or Google is busy: leave it and try again on the next run.
+      if (/\b(429|500|503)\b/.test(String(e.message))) break;
       reading = cleanReading_({}); note = 'Could not read it: ' + String(e.message || e).slice(0, 200);
     }
     if (!note && !reading.isReceipt) { status = 'Skipped'; note = 'Not a receipt'; }
